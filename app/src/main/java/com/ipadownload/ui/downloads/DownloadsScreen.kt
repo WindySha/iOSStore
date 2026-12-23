@@ -30,6 +30,7 @@ import androidx.compose.material.icons.rounded.FileDownload
 import androidx.compose.material.icons.rounded.FileOpen
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.MoreHoriz
+import androidx.compose.material.icons.rounded.PhoneAndroid
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.SaveAlt
 import androidx.compose.material.icons.rounded.Share
@@ -67,12 +68,16 @@ import com.ipadownload.download.DownloadTask
 import com.ipadownload.download.TaskStatus
 import com.ipadownload.download.formatBytes
 import com.ipadownload.ui.components.stageLabel
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import com.ipadownload.idroid.IDroid
+import com.ipadownload.idroid.InstallTarget
+import com.ipadownload.idroid.resolveActiveTargetInfo
 import com.ipadownload.ui.Actions
 import com.ipadownload.ui.Routes
 import com.ipadownload.ui.components.AppIcon
 import com.ipadownload.ui.components.EmptyState
 import com.ipadownload.ui.components.GetButton
+import com.ipadownload.ui.components.InstallTargetDialog
 import com.ipadownload.ui.components.PageHeader
 import com.ipadownload.ui.components.ParallelDownloadsDialog
 import com.ipadownload.ui.components.SoftButton
@@ -93,12 +98,27 @@ fun DownloadsScreen(actions: Actions) {
     val authorization by actions.graph.session.authorization.collectAsState()
     val account by actions.graph.session.account.collectAsState()
     val maxConcurrent by actions.graph.settings.maxConcurrentDownloads.collectAsState()
+    val preferredTarget by actions.graph.settings.installTarget.collectAsState()
     val context = LocalContext.current
-    val idroid = remember { IDroid.info(context) }
+    var targetInfos by remember { mutableStateOf(IDroid.allInfo(context)) }
+    val installedTargets = targetInfos.filter { it.installed }
+    val activeTarget = resolveActiveTargetInfo(targetInfos, preferredTarget)?.target
+    val alternateTarget = if (installedTargets.size > 1) {
+        installedTargets.firstOrNull { it.target != activeTarget }?.target
+    } else {
+        null
+    }
     var pendingSave by remember { mutableStateOf<File?>(null) }
     var confirmDelete by remember { mutableStateOf<DownloadTask?>(null) }
-    var confirmEncrypted by remember { mutableStateOf<DownloadTask?>(null) }
+    var confirmEncrypted by remember { mutableStateOf<Pair<DownloadTask, InstallTarget>?>(null) }
     var pickingConcurrency by remember { mutableStateOf(false) }
+    var pickingInstallTarget by remember { mutableStateOf(false) }
+    var missingInstallTarget by remember { mutableStateOf(false) }
+
+    LifecycleResumeEffect(Unit) {
+        targetInfos = IDroid.allInfo(context)
+        onPauseOrDispose {}
+    }
     val scope = rememberCoroutineScope()
     val saver = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
         val source = pendingSave
@@ -111,16 +131,17 @@ fun DownloadsScreen(actions: Actions) {
         }
     }
 
-    fun install(task: DownloadTask) {
+    fun install(task: DownloadTask, explicitTarget: InstallTarget? = null) {
+        val latestInfos = IDroid.allInfo(context)
+        targetInfos = latestInfos
+        val target = explicitTarget?.takeIf { candidate -> latestInfos.any { it.target == candidate && it.installed } }
+            ?: resolveActiveTargetInfo(latestInfos, preferredTarget)?.target
         val file = task.installableFile
         when {
-            !IDroid.info(context).installed -> {
-                context.toast(context.getString(R.string.downloads_idroid_missing_opening))
-                IDroid.openReleases(context)
-            }
-            file == null && task.originalFile != null -> confirmEncrypted = task
-            file != null -> runCatching { IDroid.install(context, file) }
-                .onFailure { context.toast(it.message ?: context.getString(R.string.downloads_cant_open_idroid)) }
+            target == null -> missingInstallTarget = true
+            file == null && task.originalFile != null -> confirmEncrypted = task to target
+            file != null -> runCatching { IDroid.install(context, file, target) }
+                .onFailure { context.toast(it.message ?: context.getString(R.string.downloads_cant_open_target, target.displayName)) }
         }
     }
 
@@ -164,8 +185,22 @@ fun DownloadsScreen(actions: Actions) {
                 .padding(horizontal = 20.dp, vertical = 2.dp),
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            if (idroid.installed) StatusPill(stringResource(R.string.downloads_idroid_installed), StatusColors.success)
-            else StatusPill(stringResource(R.string.downloads_idroid_missing), StatusColors.warning)
+            when {
+                installedTargets.size > 1 && activeTarget != null -> StatusPill(
+                    stringResource(R.string.downloads_target_active, activeTarget.displayName),
+                    StatusColors.success,
+                    onClick = { pickingInstallTarget = true },
+                )
+                installedTargets.size == 1 && activeTarget != null -> StatusPill(
+                    stringResource(R.string.downloads_target_installed, activeTarget.displayName),
+                    StatusColors.success,
+                )
+                else -> StatusPill(
+                    stringResource(R.string.downloads_target_missing),
+                    StatusColors.warning,
+                    onClick = { missingInstallTarget = true },
+                )
+            }
             if (authorization.available) StatusPill(stringResource(R.string.downloads_auth_imported), StatusColors.success)
             else StatusPill(stringResource(R.string.downloads_auth_missing), MaterialTheme.colorScheme.onSurfaceVariant)
             StatusPill(
@@ -189,11 +224,13 @@ fun DownloadsScreen(actions: Actions) {
                 TaskCard(
                     task = task,
                     accountCountry = account?.country,
+                    alternateTarget = alternateTarget,
                     onOpen = { if (task.appId > 0) actions.openApp(task.appId) },
                     onCancel = { actions.graph.downloads.cancel(task.id) },
                     onRetry = { actions.graph.downloads.retry(task.id) },
                     onRedownload = { actions.graph.downloads.redownload(task.id) },
                     onInstall = { install(task) },
+                    onInstallTo = { target -> install(task, target) },
                     onDecrypt = {
                         if (!authorization.available) {
                             context.toast(context.getString(R.string.downloads_need_auth))
@@ -229,20 +266,81 @@ fun DownloadsScreen(actions: Actions) {
             containerColor = MaterialTheme.colorScheme.surfaceContainer,
         )
     }
-    confirmEncrypted?.let { task ->
+    confirmEncrypted?.let { (task, target) ->
         AlertDialog(
             onDismissRequest = { confirmEncrypted = null },
             title = { Text(stringResource(R.string.downloads_encrypted_title)) },
             text = {
-                Text(stringResource(R.string.downloads_encrypted_text))
+                Text(stringResource(R.string.downloads_encrypted_text, target.displayName))
             },
             confirmButton = {
                 TextButton(onClick = {
-                    task.originalFile?.let { runCatching { IDroid.install(context, it) } }
+                    task.originalFile?.let { runCatching { IDroid.install(context, it, target) } }
                     confirmEncrypted = null
                 }) { Text(stringResource(R.string.downloads_send_anyway)) }
             },
             dismissButton = { TextButton(onClick = { confirmEncrypted = null }) { Text(stringResource(R.string.action_cancel)) } },
+            containerColor = MaterialTheme.colorScheme.surfaceContainer,
+        )
+    }
+    if (pickingInstallTarget) {
+        InstallTargetDialog(
+            targets = installedTargets,
+            current = activeTarget,
+            onDismiss = { pickingInstallTarget = false },
+            onPick = {
+                actions.graph.settings.setInstallTarget(it)
+                pickingInstallTarget = false
+            },
+        )
+    }
+    if (missingInstallTarget) {
+        AlertDialog(
+            onDismissRequest = { missingInstallTarget = false },
+            title = { Text(stringResource(R.string.downloads_no_target_title)) },
+            text = {
+                Column {
+                    Text(
+                        stringResource(R.string.downloads_no_target_text),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    InstallTarget.entries.forEach { target ->
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .clip(MaterialTheme.shapes.medium)
+                                .clickable {
+                                    missingInstallTarget = false
+                                    IDroid.openReleases(context, target)
+                                }
+                                .padding(horizontal = 10.dp, vertical = 11.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(Modifier.weight(1f)) {
+                                Text(target.displayName, style = MaterialTheme.typography.bodyLarge)
+                                Text(
+                                    target.packageName,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            Icon(
+                                Icons.Rounded.FileDownload,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { missingInstallTarget = false }) {
+                    Text(stringResource(R.string.action_cancel))
+                }
+            },
             containerColor = MaterialTheme.colorScheme.surfaceContainer,
         )
     }
@@ -305,11 +403,13 @@ private fun statusOf(task: DownloadTask, formattedError: UserError?): StatusLine
 private fun TaskCard(
     task: DownloadTask,
     accountCountry: String?,
+    alternateTarget: InstallTarget?,
     onOpen: () -> Unit,
     onCancel: () -> Unit,
     onRetry: () -> Unit,
     onRedownload: () -> Unit,
     onInstall: () -> Unit,
+    onInstallTo: (InstallTarget) -> Unit,
     onDecrypt: () -> Unit,
     onShare: (File) -> Unit,
     onSave: (File) -> Unit,
@@ -397,6 +497,13 @@ private fun TaskCard(
                                 text = { Text(stringResource(R.string.downloads_app_detail)) },
                                 leadingIcon = { Icon(Icons.Rounded.Info, null) },
                                 onClick = { menu = false; onOpen() },
+                            )
+                        }
+                        if (task.status == TaskStatus.Completed && task.decryptState != DecryptState.Running && alternateTarget != null) {
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.downloads_install_with, alternateTarget.displayName)) },
+                                leadingIcon = { Icon(Icons.Rounded.PhoneAndroid, null) },
+                                onClick = { menu = false; onInstallTo(alternateTarget) },
                             )
                         }
                         if (canRedownload) {

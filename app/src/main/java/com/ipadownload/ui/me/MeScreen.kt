@@ -76,10 +76,13 @@ import com.ipadownload.core.IPhoneKeyMaker
 import com.ipadownload.data.Countries
 import com.ipadownload.download.formatBytes
 import com.ipadownload.idroid.IDroid
+import com.ipadownload.idroid.resolveActiveTargetInfo
 import com.ipadownload.ui.Actions
 import com.ipadownload.ui.Routes
 import com.ipadownload.ui.components.CountryPickerDialog
+import com.ipadownload.ui.components.InstallTargetDialog
 import com.ipadownload.ui.components.PageHeader
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import com.ipadownload.ui.components.ParallelDownloadsDialog
 import com.ipadownload.ui.components.SettingRow
 import com.ipadownload.ui.components.SettingSwitch
@@ -104,6 +107,7 @@ fun MeScreen(actions: Actions) {
     val autoDecrypt by graph.settings.autoDecrypt.collectAsState()
     val autoLicense by graph.settings.autoLicense.collectAsState()
     val maxConcurrentDownloads by graph.settings.maxConcurrentDownloads.collectAsState()
+    val preferredTarget by graph.settings.installTarget.collectAsState()
     val country by graph.settings.country.collectAsState()
     var environment by remember { mutableStateOf<EnvironmentStatus?>(null) }
     var busy by remember { mutableStateOf(false) }
@@ -111,9 +115,17 @@ fun MeScreen(actions: Actions) {
     var confirmRemoveAuth by rememberSaveable { mutableStateOf(false) }
     var pickingCountry by remember { mutableStateOf(false) }
     var pickingConcurrency by remember { mutableStateOf(false) }
+    var pickingInstallTarget by remember { mutableStateOf(false) }
     var makingIPhoneKey by rememberSaveable { mutableStateOf(false) }
     val canMakeIPhoneKey = remember { IPhoneKeyMaker.available(context) }
-    val idroid = remember { IDroid.info(context) }
+    var targetInfos by remember { mutableStateOf(IDroid.allInfo(context)) }
+    val installedTargets = targetInfos.filter { it.installed }
+    val activeTarget = resolveActiveTargetInfo(targetInfos, preferredTarget)?.target
+
+    LifecycleResumeEffect(Unit) {
+        targetInfos = IDroid.allInfo(context)
+        onPauseOrDispose {}
+    }
 
     LaunchedEffect(Unit) {
         environment = runCatching { graph.engine.environmentStatus() }.getOrNull()
@@ -233,24 +245,43 @@ fun MeScreen(actions: Actions) {
             }
         }
 
-        SettingsGroup("iDroid") {
-            SettingRow(
-                "iDroid",
-                subtitle = if (idroid.installed) {
-                    listOfNotNull(stringResource(R.string.me_idroid_installed_sub), idroid.versionName?.let { stringResource(R.string.me_idroid_version, it) }).joinToString("\n")
-                } else {
-                    stringResource(R.string.me_idroid_missing_sub)
-                },
-                icon = Icons.Rounded.PhoneAndroid,
-                trailing = {
-                    if (idroid.installed) StatusPill(stringResource(R.string.me_idroid_installed), StatusColors.success)
-                    else StatusPill(stringResource(R.string.me_idroid_not_installed), StatusColors.warning)
-                },
-            )
-            if (idroid.installed) {
-                SettingRow(stringResource(R.string.me_open_idroid), icon = Icons.AutoMirrored.Rounded.OpenInNew, onClick = { IDroid.openLauncher(context) })
-            } else {
-                SettingRow(stringResource(R.string.me_download_idroid), icon = Icons.Rounded.Download, onClick = { IDroid.openReleases(context) })
+        SettingsGroup(stringResource(R.string.me_group_install_target)) {
+            if (installedTargets.size > 1) {
+                SettingRow(
+                    stringResource(R.string.me_default_install_target),
+                    subtitle = stringResource(R.string.me_default_install_target_sub),
+                    icon = Icons.Rounded.PhoneAndroid,
+                    value = activeTarget?.displayName,
+                    onClick = { pickingInstallTarget = true },
+                )
+            }
+            targetInfos.forEach { info ->
+                SettingRow(
+                    info.target.displayName,
+                    subtitle = if (info.installed) {
+                        listOfNotNull(
+                            info.versionName?.takeIf { it.isNotBlank() }?.let { stringResource(R.string.me_idroid_version, it) },
+                            stringResource(R.string.me_target_open_hint),
+                        ).joinToString(" · ")
+                    } else {
+                        stringResource(R.string.me_target_download_hint)
+                    },
+                    icon = if (info.installed) Icons.AutoMirrored.Rounded.OpenInNew else Icons.Rounded.Download,
+                    trailing = {
+                        if (info.installed) {
+                            StatusPill(stringResource(R.string.me_idroid_installed), StatusColors.success)
+                        } else {
+                            StatusPill(
+                                stringResource(R.string.me_idroid_not_installed),
+                                if (installedTargets.isEmpty()) StatusColors.warning else MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    },
+                    onClick = {
+                        if (info.installed) IDroid.openLauncher(context, info.target)
+                        else IDroid.openReleases(context, info.target)
+                    },
+                )
             }
         }
 
@@ -378,6 +409,17 @@ fun MeScreen(actions: Actions) {
             onPick = {
                 graph.settings.setMaxConcurrentDownloads(it)
                 pickingConcurrency = false
+            },
+        )
+    }
+    if (pickingInstallTarget) {
+        InstallTargetDialog(
+            targets = installedTargets,
+            current = activeTarget,
+            onDismiss = { pickingInstallTarget = false },
+            onPick = {
+                graph.settings.setInstallTarget(it)
+                pickingInstallTarget = false
             },
         )
     }

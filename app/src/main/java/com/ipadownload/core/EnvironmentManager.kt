@@ -4,6 +4,7 @@ import android.content.Context
 import com.ipadownload.Session
 import com.ipadownload.data.Settings
 import com.ipadownload.idroid.IDroid
+import com.ipadownload.idroid.formatInstalledSummary
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -79,7 +80,7 @@ class EnvironmentManager(
         if (verifySigner) add(SetupStep("signer", "Apple 请求签名会话 (SAP)"))
         add(SetupStep("account", "Apple 账号"))
         add(SetupStep("authorization", "FairPlay 解密授权", optional = true))
-        add(SetupStep("idroid", "iDroid 安装目标", optional = true))
+        add(SetupStep("idroid", "安装目标 (iDroid / IpaBox)", optional = true))
     }
 
     private fun set(id: String, state: StepState, detail: String = "") {
@@ -134,11 +135,11 @@ class EnvironmentManager(
                 if (authorization.available) StepState.Done else StepState.Info,
                 if (authorization.available) "已导入，下载后自动解密" else "未导入（可稍后在「我的」中导入 .fpauth 或从越狱 iPhone 生成密钥）",
             )
-            val idroid = IDroid.info(context)
+            val targets = IDroid.allInfo(context)
             set(
                 "idroid",
-                if (idroid.installed) StepState.Done else StepState.Info,
-                if (idroid.installed) "已安装 ${idroid.versionName.orEmpty()}" else "未检测到 iDroid（dev.idroid.panel）",
+                if (targets.any { it.installed }) StepState.Done else StepState.Info,
+                formatInstalledSummary(targets),
             )
             _state.update { it.copy(ready = true) }
         } catch (e: EngineException) {
