@@ -1371,6 +1371,70 @@ fun ParallelDownloadsDialog(
     )
 }
 
+@Composable
+fun InstallTargetDialog(
+    targets: List<com.ipadownload.idroid.TargetInfo>,
+    current: com.ipadownload.idroid.InstallTarget?,
+    onDismiss: () -> Unit,
+    onPick: (com.ipadownload.idroid.InstallTarget) -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.me_install_target_dialog_title)) },
+        text = {
+            Column {
+                Text(
+                    stringResource(R.string.me_install_target_dialog_desc),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(Modifier.height(10.dp))
+                targets.forEach { info ->
+                    val selected = info.target == current
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(MaterialTheme.shapes.medium)
+                            .clickable { onPick(info.target) }
+                            .padding(horizontal = 10.dp, vertical = 11.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                info.target.displayName,
+                                style = MaterialTheme.typography.bodyLarge,
+                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                            )
+                            info.versionName?.takeIf { it.isNotBlank() }?.let { version ->
+                                Text(
+                                    stringResource(R.string.me_idroid_version, version),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                        if (selected) {
+                            Icon(
+                                Icons.Rounded.Check,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(R.string.action_cancel))
+            }
+        },
+        containerColor = MaterialTheme.colorScheme.surfaceContainer,
+    )
+}
+
 /* ---------------------------------------------------------------- helpers */
 
 val ListPadding = PaddingValues(bottom = 24.dp)

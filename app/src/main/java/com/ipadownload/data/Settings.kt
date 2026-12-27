@@ -1,6 +1,7 @@
 package com.ipadownload.data
 
 import android.content.Context
+import com.ipadownload.idroid.InstallTarget
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -23,6 +24,11 @@ class Settings(context: Context) {
             .coerceIn(MIN_CONCURRENT_DOWNLOADS, MAX_CONCURRENT_DOWNLOADS),
     )
     val maxConcurrentDownloads: StateFlow<Int> = _maxConcurrentDownloads.asStateFlow()
+
+    private val _installTarget = MutableStateFlow(
+        InstallTarget.fromId(prefs.getString(KEY_INSTALL_TARGET, null)),
+    )
+    val installTarget: StateFlow<InstallTarget?> = _installTarget.asStateFlow()
 
     /** Version of the environment that last completed a full (signer-verified) preparation. */
     var preparedVersion: Int
@@ -61,6 +67,11 @@ class Settings(context: Context) {
         prefs.edit().putInt(KEY_MAX_CONCURRENT_DOWNLOADS, clamped).apply()
     }
 
+    fun setInstallTarget(target: InstallTarget) {
+        _installTarget.value = target
+        prefs.edit().putString(KEY_INSTALL_TARGET, target.id).apply()
+    }
+
     companion object {
         /** Bump when the native environment's requirements change. */
         const val ENVIRONMENT_VERSION = 2
@@ -72,6 +83,7 @@ class Settings(context: Context) {
         private const val KEY_AUTO_DECRYPT = "auto_decrypt"
         private const val KEY_AUTO_LICENSE = "auto_license"
         private const val KEY_MAX_CONCURRENT_DOWNLOADS = "max_concurrent_downloads"
+        private const val KEY_INSTALL_TARGET = "install_target"
         private const val KEY_PREPARED = "prepared_version"
     }
 }
