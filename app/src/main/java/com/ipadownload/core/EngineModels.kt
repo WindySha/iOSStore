@@ -125,6 +125,7 @@ data class IpaInfo(
     val minimumOsVersion: String? = null,
     val executable: String? = null,
     val bundleDirectory: String? = null,
+    val supportedPlatforms: List<String> = emptyList(),
     /** Main executable's slices. */
     val encryption: Encryption? = null,
     /** Whether any Mach-O image in the bundle (app, extensions, frameworks) is encrypted. */
@@ -135,4 +136,5 @@ data class IpaInfo(
     val hasItunesMetadata: Boolean = false,
 ) {
     val isEncrypted: Boolean? get() = encrypted ?: encryption?.encrypted
+    val isAppleTv: Boolean get() = supportedPlatforms.any { it.equals("AppleTVOS", ignoreCase = true) }
 }

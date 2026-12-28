@@ -139,20 +139,39 @@ class DownloadManager(
         icon: String?,
         version: String,
         externalVersionId: String = "",
+        platform: String = "iphone",
     ): EnqueueResult {
+        val storedPlatform = if (DownloadMatcher.normalizePlatform(platform) == "appletv") "appletv" else "iphone"
         val result = synchronized(lock) {
-            when (val existing = DownloadMatcher.stateFor(_tasks.value, appId, bundleId, version, externalVersionId)) {
+            when (
+                val existing = DownloadMatcher.stateFor(
+                    _tasks.value,
+                    appId,
+                    bundleId,
+                    version,
+                    externalVersionId,
+                    platform = storedPlatform,
+                )
+            ) {
                 is AppDownloadState.Queued -> return@synchronized EnqueueResult.AlreadyActive(existing.task)
                 is AppDownloadState.Downloading -> return@synchronized EnqueueResult.AlreadyActive(existing.task)
                 is AppDownloadState.Downloaded -> return@synchronized EnqueueResult.AlreadyDownloaded(existing.task)
                 AppDownloadState.Idle -> Unit
             }
-            val reusable = DownloadMatcher.findReusableInactive(_tasks.value, appId, bundleId, version, externalVersionId)
+            val reusable = DownloadMatcher.findReusableInactive(
+                _tasks.value,
+                appId,
+                bundleId,
+                version,
+                externalVersionId,
+                platform = storedPlatform,
+            )
             val task = if (reusable != null) {
                 reusable.copy(
                     name = name.ifBlank { reusable.name },
                     icon = icon ?: reusable.icon,
                     version = version.ifBlank { reusable.version },
+                    platform = storedPlatform,
                     createdAt = now(),
                     status = TaskStatus.Queued,
                     stage = "Queued",
@@ -172,6 +191,7 @@ class DownloadManager(
                     icon = icon,
                     version = version,
                     externalVersionId = externalVersionId,
+                    platform = storedPlatform,
                     stage = "Queued",
                 )
             }
@@ -303,6 +323,7 @@ class DownloadManager(
                 bundleId = info.bundleId.orEmpty(),
                 name = info.name ?: info.bundleDirectory?.removeSuffix(".app") ?: displayName.removeSuffix(".ipa"),
                 version = info.shortVersion.orEmpty(),
+                platform = if (info.isAppleTv) "appletv" else "iphone",
                 status = TaskStatus.Completed,
                 ipaPath = file.absolutePath,
                 ipaBytes = file.length(),
@@ -351,6 +372,7 @@ class DownloadManager(
             externalVersionId = task.externalVersionId,
             outputDir = directory,
             acquireLicense = settings.autoLicense.value,
+            platform = task.platform,
             onEvent = { event -> onEngineEvent(id, event) },
         )
         val file = File(output.output)
@@ -371,6 +393,7 @@ class DownloadManager(
         update(id) {
             it.copy(
                 version = info?.shortVersion ?: it.version,
+                platform = if (info?.isAppleTv == true) "appletv" else it.platform,
                 encrypted = info?.isEncrypted,
             )
         }

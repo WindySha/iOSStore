@@ -279,3 +279,37 @@ TEST(dispatcher_manages_iphone_keys_and_preserves_non_auth_decrypt_errors) {
     Json after = Json::parse(engine::call("authorizationStatus", "", 25, nullptr));
     CHECK(after["value"]["available"].as_bool() == std::optional<bool>(false));
 }
+
+TEST(inspect_ipa_reports_supported_platforms_and_dispatcher_validates_platform) {
+    std::string dir = test::temp_dir();
+    std::string tv_ipa = fs::join(dir, "tvos.ipa");
+    std::string_view info_xml =
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+        "<plist version=\"1.0\"><dict>"
+        "<key>CFBundleIdentifier</key><string>com.test.tv</string>"
+        "<key>CFBundleExecutable</key><string>TvApp</string>"
+        "<key>CFBundleSupportedPlatforms</key><array><string>AppleTVOS</string></array>"
+        "</dict></plist>\n";
+    {
+        fs::File file = fs::File::create(tv_ipa, 0600);
+        zip::Writer writer(file);
+        zip::FileOptions opts;
+        opts.method = zip::kStored;
+        writer.start_file("Payload/TvApp.app/Info.plist", opts);
+        writer.write(view(info_xml));
+        writer.finish();
+    }
+    Json info = engine::inspect_ipa(tv_ipa);
+    const Json::Array* platforms = info["supportedPlatforms"].as_array();
+    CHECK(platforms != nullptr && platforms->size() == 1);
+    CHECK_EQ(*(*platforms)[0].as_string(), std::string("AppleTVOS"));
+
+    Json config = Json::object({{"stateDir", fs::join(dir, "state")},
+                                {"cacheDir", fs::join(dir, "cache")},
+                                {"hardwareMac", "02:11:22:33:44:55"},
+                                {"passphrase", "0123456789abcdef-test"}});
+    CHECK(Json::parse(engine::init(config.dump()))["ok"].as_bool() == std::optional<bool>(true));
+    Json bad_platform = Json::parse(engine::call("purchase", R"({"appId":42,"platform":"invalidos"})", 30, nullptr));
+    CHECK(bad_platform["ok"].as_bool() == std::optional<bool>(false));
+    CHECK((*bad_platform["error"]["detail"].as_string()).find("invalid platform") != std::string::npos);
+}

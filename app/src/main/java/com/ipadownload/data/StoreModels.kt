@@ -38,6 +38,7 @@ data class StoreApp(
     val genres: List<String> = emptyList(),
     val screenshotUrls: List<String> = emptyList(),
     val ipadScreenshotUrls: List<String> = emptyList(),
+    val appletvScreenshotUrls: List<String> = emptyList(),
     val supportedDevices: List<String> = emptyList(),
     val languageCodesISO2A: List<String> = emptyList(),
     val contentAdvisoryRating: String? = null,
@@ -52,6 +53,16 @@ data class StoreApp(
     val sizeBytes: Long? get() = fileSizeBytes?.toLongOrNull()
     val isFree: Boolean get() = (price ?: 0.0) <= 0.0
     val priceLabel: String get() = formattedPrice ?: if (isFree) "" else "${price ?: ""} ${currency ?: ""}".trim()
+    val supportsAppleTv: Boolean
+        get() = supportedDevices.any { it.startsWith("AppleTV", ignoreCase = true) } ||
+            appletvScreenshotUrls.isNotEmpty()
+    val supportsIos: Boolean
+        get() = supportedDevices.any {
+            it.startsWith("iPhone", ignoreCase = true) ||
+                it.startsWith("iPad", ignoreCase = true) ||
+                it.startsWith("iPod", ignoreCase = true)
+        } || screenshotUrls.isNotEmpty() || ipadScreenshotUrls.isNotEmpty()
+    val isTvOnly: Boolean get() = supportsAppleTv && !supportsIos
 }
 
 /** A chart position from the RSS feeds, optionally enriched by a Lookup call. */

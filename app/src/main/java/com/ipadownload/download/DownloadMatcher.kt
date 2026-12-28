@@ -17,7 +17,11 @@ sealed interface AppDownloadState {
  * state consistently between [DownloadManager] and all UI surfaces.
  */
 object DownloadMatcher {
-    fun matchesApp(task: DownloadTask, appId: Long, bundleId: String): Boolean {
+    fun normalizePlatform(platform: String?): String =
+        if (platform?.trim()?.lowercase() in setOf("appletv", "apple-tv", "tvos")) "appletv" else "ios"
+
+    fun matchesApp(task: DownloadTask, appId: Long, bundleId: String, platform: String = "iphone"): Boolean {
+        if (normalizePlatform(task.platform) != normalizePlatform(platform)) return false
         if (appId > 0 && task.appId > 0) return task.appId == appId
         val reqBundle = bundleId.trim()
         val taskBundle = task.bundleId.trim()
@@ -107,10 +111,11 @@ object DownloadMatcher {
         bundleId: String,
         version: String,
         externalVersionId: String = "",
+        platform: String = "iphone",
         hasLocalFile: (DownloadTask) -> Boolean = { it.installableFile != null || it.originalFile != null },
     ): AppDownloadState {
         val reqExt = externalVersionId.trim()
-        val sameApp = tasks.filter { matchesApp(it, appId, bundleId) }
+        val sameApp = tasks.filter { matchesApp(it, appId, bundleId, platform) }
         if (sameApp.isEmpty()) return AppDownloadState.Idle
 
         val active = sameApp.firstOrNull { task ->
@@ -148,9 +153,10 @@ object DownloadMatcher {
         bundleId: String,
         version: String,
         externalVersionId: String = "",
+        platform: String = "iphone",
     ): DownloadTask? = tasks.firstOrNull {
         (it.status == TaskStatus.Failed || it.status == TaskStatus.Cancelled) &&
-            matchesApp(it, appId, bundleId) &&
+            matchesApp(it, appId, bundleId, platform) &&
             matchesVersion(it, version, externalVersionId)
     }
 }

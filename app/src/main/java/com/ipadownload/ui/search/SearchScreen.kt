@@ -5,7 +5,9 @@ import androidx.compose.ui.res.stringResource
 import android.app.Application
 import android.content.Context
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -76,6 +78,7 @@ class SearchViewModel(application: Application) : AndroidViewModel(application) 
     var error by mutableStateOf<String?>(null); private set
     var results by mutableStateOf<List<StoreApp>>(emptyList()); private set
     var resultCountry by mutableStateOf(graph.settings.country.value); private set
+    var resultDevice by mutableStateOf(Device.iPhone); private set
     var searched by mutableStateOf(false); private set
     var kind by mutableStateOf(QueryKind.Keyword); private set
     val history = mutableStateListOf<String>().apply {
@@ -105,17 +108,33 @@ class SearchViewModel(application: Application) : AndroidViewModel(application) 
         kind = classify(term)
         val country = graph.settings.country.value
         val effectiveCountry = if (kind == QueryKind.Link) AppStoreApi.countryFromLink(term) ?: country else country
+        if (kind == QueryKind.Link && AppStoreApi.platformFromLink(term) == "appletv") {
+            device = Device.AppleTV
+        }
+        val activeDevice = device
         resultCountry = effectiveCountry
+        resultDevice = activeDevice
         job = viewModelScope.launch {
             try {
                 results = when (kind) {
-                    QueryKind.Link -> listOfNotNull(
-                        graph.api.lookup(AppStoreApi.appIdFromLink(term)!!, effectiveCountry)
-                    )
-                    QueryKind.AppId -> listOfNotNull(graph.api.lookup(term.toLong(), country))
-                    QueryKind.Bundle -> listOfNotNull(graph.api.lookupBundle(term, country))
-                        .ifEmpty { graph.api.search(term, country, device, attribute) }
-                    QueryKind.Keyword -> graph.api.search(term, country, device, attribute, limit = 100)
+                    QueryKind.Link -> {
+                        val id = AppStoreApi.appIdFromLink(term)!!
+                        val found = graph.api.lookup(id, effectiveCountry, activeDevice)
+                            ?: if (activeDevice.isTv) graph.api.lookup(id, effectiveCountry, Device.iPhone) else null
+                        listOfNotNull(found)
+                    }
+                    QueryKind.AppId -> {
+                        val id = term.toLong()
+                        val found = graph.api.lookup(id, country, activeDevice)
+                            ?: if (activeDevice.isTv) graph.api.lookup(id, country, Device.iPhone) else null
+                        listOfNotNull(found)
+                    }
+                    QueryKind.Bundle -> {
+                        val found = graph.api.lookupBundle(term, country, activeDevice)
+                            ?: if (activeDevice.isTv) graph.api.lookupBundle(term, country, Device.iPhone) else null
+                        listOfNotNull(found).ifEmpty { graph.api.search(term, country, activeDevice, attribute) }
+                    }
+                    QueryKind.Keyword -> graph.api.search(term, country, activeDevice, attribute, limit = 100)
                 }
             } catch (e: Exception) {
                 error = e.message ?: e.toString()
@@ -161,6 +180,7 @@ fun SearchContent(vm: SearchViewModel, actions: Actions, country: String, onPick
                 Row(
                     Modifier
                         .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
                         .padding(horizontal = 16.dp, vertical = 6.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -188,7 +208,8 @@ fun SearchContent(vm: SearchViewModel, actions: Actions, country: String, onPick
                         )
                     }
                     items(vm.results, key = { it.trackId }) { app ->
-                        StoreAppRow(app, actions, appRegion = vm.resultCountry)
+                        val platform = if ((vm.resultDevice.isTv && app.supportsAppleTv) || app.isTvOnly) "appletv" else "iphone"
+                        StoreAppRow(app, actions, appRegion = vm.resultCountry, platform = platform)
                     }
                 }
             }
@@ -200,6 +221,17 @@ fun SearchContent(vm: SearchViewModel, actions: Actions, country: String, onPick
 @Composable
 private fun SearchHome(vm: SearchViewModel, onPick: (String) -> Unit) {
     LazyColumn(Modifier.fillMaxSize(), contentPadding = ListPadding) {
+        item {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Segmented(Device.entries, vm.device, { it.label }) { vm.device = it }
+            }
+        }
         val typed = vm.query.trim()
         if (typed.isNotEmpty()) {
             item {
@@ -270,6 +302,7 @@ fun StoreAppRow(
     actions: Actions,
     appRegion: String? = null,
     leading: String? = null,
+    platform: String = if (app.isTvOnly) "appletv" else "iphone",
 ) {
     val browsingCountry by actions.graph.settings.country.collectAsState()
     val account by actions.graph.session.account.collectAsState()
@@ -281,6 +314,7 @@ fun StoreAppRow(
         appId = app.trackId,
         bundleId = app.bundleId,
         version = app.version,
+        platform = platform,
     )
     val regionMismatch = DownloadEligibility.isRegionMismatch(accountCountry, resolvedRegion)
     val isPaid = !app.isFree
@@ -317,7 +351,7 @@ fun StoreAppRow(
         version = app.version,
         meta = meta,
         leading = leading,
-        onClick = { actions.openApp(app.trackId, resolvedRegion) },
+        onClick = { actions.openApp(app.trackId, resolvedRegion, platform) },
         onDownload = {
             actions.download(
                 id = app.trackId,
@@ -328,6 +362,7 @@ fun StoreAppRow(
                 appRegion = resolvedRegion,
                 isPaid = isPaid,
                 priceLabel = price,
+                platform = platform,
             )
         },
         actionLabel = actionLabel,
@@ -335,5 +370,6 @@ fun StoreAppRow(
         notice = notice,
         noticeColor = noticeColor,
         downloadState = downloadState,
+        isAppleTv = platform.equals("appletv", ignoreCase = true),
     )
 }

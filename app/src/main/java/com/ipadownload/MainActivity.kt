@@ -25,6 +25,7 @@ class MainActivity : ComponentActivity() {
         val tab: String? = null,
         val appId: Long? = null,
         val country: String? = null,
+        val platform: String? = null,
         val importFpauthUri: Uri? = null,
     )
 
@@ -57,7 +58,11 @@ class MainActivity : ComponentActivity() {
             Intent.ACTION_VIEW -> {
                 if (data != null && data.startsWith("https://apps.apple.com")) {
                     AppStoreApi.appIdFromLink(data)?.let { id ->
-                        pendingLink.value = Link(appId = id, country = AppStoreApi.countryFromLink(data))
+                        pendingLink.value = Link(
+                            appId = id,
+                            country = AppStoreApi.countryFromLink(data),
+                            platform = AppStoreApi.platformFromLink(data),
+                        )
                     }
                 } else {
                     intent.data?.let { uri ->

@@ -12,6 +12,7 @@ class DownloadMatcherTest {
         bundleId: String = "com.example.app",
         version: String = "1.2.0",
         externalVersionId: String = "",
+        platform: String = "iphone",
         status: TaskStatus = TaskStatus.Completed,
         stage: String = "",
         completed: Long = 0,
@@ -24,6 +25,7 @@ class DownloadMatcherTest {
         name = "Example",
         version = version,
         externalVersionId = externalVersionId,
+        platform = platform,
         status = status,
         stage = stage,
         completed = completed,
@@ -151,5 +153,32 @@ class DownloadMatcherTest {
 
         assertTrue((DownloadMatcher.compareNumericVersions("20.10.0", "20.2.0") ?: 0) > 0)
         assertTrue((DownloadMatcher.compareNumericVersions("1.261211.19", "1.261211.9") ?: 0) > 0)
+    }
+
+    @Test
+    fun isolatesAppleTvTasksFromIosTasksWhileGroupingIphoneAndIpad() {
+        val iosTask = task(id = "ios1", version = "8.5.13", platform = "iphone", status = TaskStatus.Completed)
+        val tvTask = task(id = "tv1", version = "8.5.13", platform = "appletv", status = TaskStatus.Completed)
+
+        // iPhone and iPad share the same iOS bucket.
+        assertTrue(
+            DownloadMatcher.stateFor(listOf(iosTask), 100L, "com.example.app", "8.5.13", platform = "ipad", hasLocalFile = { true })
+                is AppDownloadState.Downloaded,
+        )
+        // Apple TV does NOT match an iOS download for the same universal appId/bundleId.
+        assertEquals(
+            AppDownloadState.Idle,
+            DownloadMatcher.stateFor(listOf(iosTask), 100L, "com.example.app", "8.5.13", platform = "appletv", hasLocalFile = { true }),
+        )
+        // Apple TV matches its own task regardless of alias ("tvos" vs "appletv").
+        assertTrue(
+            DownloadMatcher.stateFor(listOf(tvTask), 100L, "com.example.app", "8.5.13", platform = "tvos", hasLocalFile = { true })
+                is AppDownloadState.Downloaded,
+        )
+        // iOS does NOT match an Apple TV task.
+        assertEquals(
+            AppDownloadState.Idle,
+            DownloadMatcher.stateFor(listOf(tvTask), 100L, "com.example.app", "8.5.13", platform = "iphone", hasLocalFile = { true }),
+        )
     }
 }

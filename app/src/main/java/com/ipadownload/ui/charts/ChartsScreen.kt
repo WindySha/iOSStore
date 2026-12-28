@@ -6,6 +6,7 @@ import android.app.Application
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -79,9 +80,10 @@ class ChartsViewModel(application: Application) : AndroidViewModel(application) 
 
     fun select(device: Device = this.device, type: ChartType = this.type, genre: Genre = this.genre) {
         val normalizedType = if (type.device == device) type else ChartType.forDevice(device).first()
+        val normalizedGenre = if (Genres.supports(device, genre)) genre else Genres.all
         this.device = device
         this.type = normalizedType
-        this.genre = genre
+        this.genre = normalizedGenre
         load(force = false)
     }
 
@@ -124,13 +126,13 @@ fun ChartsContent(vm: ChartsViewModel, actions: Actions, country: String) {
         Row(
             Modifier
                 .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
                 .padding(horizontal = 16.dp, vertical = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Segmented(Device.entries, vm.device, { it.label }) { vm.select(device = it) }
             ChoiceChip(stringResource(vm.genre.nameRes), selected = vm.genre != Genres.all, onClick = { pickingGenre = true }, dropdown = true)
-            Spacer(Modifier.weight(1f))
         }
         Box(Modifier.weight(1f)) {
             when {
@@ -145,13 +147,15 @@ fun ChartsContent(vm: ChartsViewModel, actions: Actions, country: String) {
                     LazyColumn(Modifier.fillMaxSize(), contentPadding = ListPadding) {
                         items(vm.entries, key = { it.id }) { entry ->
                             val details = entry.details
+                            val platform = vm.device.enginePlatform
                             val downloadState = DownloadMatcher.stateFor(
                                 tasks = tasks,
                                 appId = entry.id,
                                 bundleId = details?.bundleId ?: entry.bundleId,
                                 version = details?.version.orEmpty(),
+                                platform = platform,
                             )
-                            ChartRow(entry, actions, country, accountCountry, downloadState)
+                            ChartRow(entry, actions, country, accountCountry, platform, downloadState)
                         }
                     }
                 }
@@ -159,7 +163,7 @@ fun ChartsContent(vm: ChartsViewModel, actions: Actions, country: String) {
         }
     }
     if (pickingGenre) {
-        GenreSheet(vm.genre, onDismiss = { pickingGenre = false }) {
+        GenreSheet(vm.device, vm.genre, onDismiss = { pickingGenre = false }) {
             vm.select(genre = it)
             pickingGenre = false
         }
@@ -168,7 +172,7 @@ fun ChartsContent(vm: ChartsViewModel, actions: Actions, country: String) {
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
-private fun GenreSheet(current: Genre, onDismiss: () -> Unit, onPick: (Genre) -> Unit) {
+private fun GenreSheet(device: Device, current: Genre, onDismiss: () -> Unit, onPick: (Genre) -> Unit) {
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
@@ -182,7 +186,7 @@ private fun GenreSheet(current: Genre, onDismiss: () -> Unit, onPick: (Genre) ->
             Text(stringResource(R.string.genre_picker_title), style = MaterialTheme.typography.titleLarge)
             Spacer(Modifier.height(14.dp))
             ChoiceChip(stringResource(Genres.all.nameRes), selected = current == Genres.all, onClick = { onPick(Genres.all) })
-            listOf(R.string.genre_group_apps to Genres.top, R.string.genre_group_games to Genres.games).forEach { (title, genres) ->
+            listOf(R.string.genre_group_apps to Genres.topFor(device), R.string.genre_group_games to Genres.games).forEach { (title, genres) ->
                 Text(
                     stringResource(title),
                     style = SectionLabel,
@@ -206,6 +210,7 @@ private fun ChartRow(
     actions: Actions,
     country: String,
     accountCountry: String?,
+    platform: String,
     downloadState: AppDownloadState,
 ) {
     val details = entry.details
@@ -244,7 +249,7 @@ private fun ChartRow(
         version = details?.version,
         meta = meta,
         leading = entry.rank.toString(),
-        onClick = { actions.openApp(entry.id, country) },
+        onClick = { actions.openApp(entry.id, country, platform) },
         onDownload = {
             actions.download(
                 id = entry.id,
@@ -255,6 +260,7 @@ private fun ChartRow(
                 appRegion = country,
                 isPaid = isPaid,
                 priceLabel = price,
+                platform = platform,
             )
         },
         actionLabel = actionLabel,
@@ -262,5 +268,6 @@ private fun ChartRow(
         notice = notice,
         noticeColor = noticeColor,
         downloadState = downloadState,
+        isAppleTv = platform.equals("appletv", ignoreCase = true),
     )
 }

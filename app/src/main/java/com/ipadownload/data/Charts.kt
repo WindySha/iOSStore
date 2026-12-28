@@ -13,17 +13,36 @@ enum class ChartType(val feed: String, @StringRes val titleRes: Int, val device:
     NewPaid("newpaidapplications", R.string.chart_new_paid, Device.iPhone),
     IpadTopFree("topfreeipadapplications", R.string.chart_top_free, Device.iPad),
     IpadTopPaid("toppaidipadapplications", R.string.chart_top_paid, Device.iPad),
-    IpadTopGrossing("topgrossingipadapplications", R.string.chart_top_grossing, Device.iPad);
+    IpadTopGrossing("topgrossingipadapplications", R.string.chart_top_grossing, Device.iPad),
+    AppleTvTopFree("topfreeappletvapplications", R.string.chart_top_free, Device.AppleTV),
+    AppleTvTopPaid("toppaidappletvapplications", R.string.chart_top_paid, Device.AppleTV),
+    AppleTvTopGrossing("topgrossingappletvapplications", R.string.chart_top_grossing, Device.AppleTV);
 
     companion object {
         fun forDevice(device: Device) = entries.filter { it.device == device }
     }
 }
 
-/** iPhone / iPad are brand names and the same in every language. */
-enum class Device(val label: String, val searchEntity: String) {
-    iPhone("iPhone", "software"),
-    iPad("iPad", "iPadSoftware"),
+/** Device family labels and iTunes Search / Lookup entity mappings. */
+enum class Device(
+    val label: String,
+    val searchEntity: String,
+    val lookupEntity: String?,
+    val enginePlatform: String,
+) {
+    iPhone("iPhone", "software", null, "iphone"),
+    iPad("iPad", "iPadSoftware", null, "ipad"),
+    AppleTV("Apple TV", "software,tvSoftware", "tvSoftware", "appletv");
+
+    val isTv: Boolean get() = this == AppleTV
+
+    companion object {
+        fun fromPlatform(platform: String?): Device = when (platform?.trim()?.lowercase()) {
+            "appletv", "apple-tv", "tvos" -> AppleTV
+            "ipad", "ipados" -> iPad
+            else -> iPhone
+        }
+    }
 }
 
 data class Genre(val id: Int, @StringRes val nameRes: Int, val parent: Int? = null)
@@ -31,6 +50,7 @@ data class Genre(val id: Int, @StringRes val nameRes: Int, val parent: Int? = nu
 /** App Store application genres (MZStoreServices genre tree, id 36). */
 object Genres {
     val all = Genre(36, R.string.genre_all)
+    private val unsupportedOnAppleTv = setOf(6022, 6025)
 
     val top: List<Genre> = listOf(
         Genre(6014, R.string.genre_6014), Genre(6000, R.string.genre_6000), Genre(6017, R.string.genre_6017), Genre(6016, R.string.genre_6016),
@@ -52,6 +72,12 @@ object Genres {
     )
 
     val selectable: List<Genre> = listOf(all) + top + games
+
+    fun topFor(device: Device): List<Genre> =
+        if (device.isTv) top.filterNot { it.id in unsupportedOnAppleTv } else top
+
+    fun supports(device: Device, genre: Genre): Boolean =
+        !device.isTv || genre.id !in unsupportedOnAppleTv
 
     fun byId(id: Int) = selectable.firstOrNull { it.id == id } ?: all
 }

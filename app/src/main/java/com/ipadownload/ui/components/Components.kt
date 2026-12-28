@@ -115,19 +115,29 @@ import com.ipadownload.ui.theme.StatusColors
 
 /* ---------------------------------------------------------------- icons & brand */
 
+const val APPLE_TV_ICON_ASPECT_RATIO = 5f / 3f
+
+fun appIconHeight(size: Dp, isAppleTv: Boolean): Dp =
+    if (isAppleTv) size * 0.80f else size
+
+fun appIconWidth(size: Dp, isAppleTv: Boolean): Dp =
+    if (isAppleTv) appIconHeight(size, true) * APPLE_TV_ICON_ASPECT_RATIO else size
+
 @Composable
-fun AppIcon(url: String?, size: Dp = 56.dp, modifier: Modifier = Modifier) {
-    val shape = RoundedCornerShape(size * 0.225f)
+fun AppIcon(url: String?, size: Dp = 56.dp, modifier: Modifier = Modifier, isAppleTv: Boolean = false) {
+    val width = appIconWidth(size, isAppleTv)
+    val height = appIconHeight(size, isAppleTv)
+    val shape = RoundedCornerShape(if (isAppleTv) height * 0.16f else size * 0.225f)
     Box(
         modifier
-            .size(size)
+            .size(width = width, height = height)
             .clip(shape)
             .background(MaterialTheme.colorScheme.surfaceVariant)
             .border(0.75.dp, MaterialTheme.colorScheme.outlineVariant, shape),
         contentAlignment = Alignment.Center,
     ) {
         val placeholder = @Composable {
-            Icon(Icons.Rounded.Apps, null, tint = MaterialTheme.colorScheme.outline, modifier = Modifier.size(size * 0.45f))
+            Icon(Icons.Rounded.Apps, null, tint = MaterialTheme.colorScheme.outline, modifier = Modifier.size(height * 0.45f))
         }
         if (url != null) {
             SubcomposeAsyncImage(
@@ -812,6 +822,7 @@ fun AppRow(
     notice: String? = null,
     noticeColor: Color = StatusColors.warning,
     downloadState: AppDownloadState = AppDownloadState.Idle,
+    isAppleTv: Boolean = false,
 ) {
     Row(
         Modifier
@@ -830,7 +841,7 @@ fun AppRow(
                 color = if (rank != null && rank <= 3) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
             )
         }
-        AppIcon(icon, 58.dp)
+        AppIcon(icon, 58.dp, isAppleTv = isAppleTv)
         Spacer(Modifier.width(14.dp))
         Column(Modifier.weight(1f)) {
             Text(name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)

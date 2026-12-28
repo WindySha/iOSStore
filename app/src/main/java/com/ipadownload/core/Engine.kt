@@ -143,23 +143,30 @@ class Engine(private val context: Context, private val secrets: DeviceSecrets) {
 
     // --- Store -------------------------------------------------------------
 
-    private fun appArgs(appId: Long, bundleId: String) = buildJsonObject {
-        put("appId", appId); put("bundleId", bundleId)
+    private fun appArgs(appId: Long, bundleId: String, platform: String = "iphone") = buildJsonObject {
+        put("appId", appId); put("bundleId", bundleId); put("platform", platform)
     }
 
     /** Returns true when the account already owned the app. */
-    suspend fun purchase(appId: Long, bundleId: String = ""): Boolean =
-        call("purchase", appArgs(appId, bundleId)).jsonObject["alreadyOwned"]?.jsonPrimitive?.boolean ?: false
+    suspend fun purchase(appId: Long, bundleId: String = "", platform: String = "iphone"): Boolean =
+        call("purchase", appArgs(appId, bundleId, platform)).jsonObject["alreadyOwned"]?.jsonPrimitive?.boolean ?: false
 
-    suspend fun purchases(page: Int, limit: Int): PurchasesPage =
-        call("purchases", buildJsonObject { put("page", page); put("limit", limit) }).decode()
+    suspend fun purchases(page: Int, limit: Int, platform: String = "iphone"): PurchasesPage =
+        call("purchases", buildJsonObject {
+            put("page", page); put("limit", limit); put("platform", platform)
+        }).decode()
 
-    suspend fun versions(appId: Long, bundleId: String = ""): VersionList =
-        call("versions", appArgs(appId, bundleId)).decode()
+    suspend fun versions(appId: Long, bundleId: String = "", platform: String = "iphone"): VersionList =
+        call("versions", appArgs(appId, bundleId, platform)).decode()
 
-    suspend fun versionMetadata(appId: Long, bundleId: String, versionId: String): VersionMetadata =
+    suspend fun versionMetadata(
+        appId: Long,
+        bundleId: String,
+        versionId: String,
+        platform: String = "iphone",
+    ): VersionMetadata =
         call("versionMetadata", buildJsonObject {
-            put("appId", appId); put("bundleId", bundleId); put("versionId", versionId)
+            put("appId", appId); put("bundleId", bundleId); put("versionId", versionId); put("platform", platform)
         }).decode()
 
     suspend fun download(
@@ -168,6 +175,7 @@ class Engine(private val context: Context, private val secrets: DeviceSecrets) {
         externalVersionId: String,
         outputDir: File,
         acquireLicense: Boolean,
+        platform: String = "iphone",
         onEvent: (EngineEvent) -> Unit,
     ): DownloadOutput = call("download", buildJsonObject {
         put("appId", appId)
@@ -175,6 +183,7 @@ class Engine(private val context: Context, private val secrets: DeviceSecrets) {
         put("externalVersionId", externalVersionId)
         put("outputDir", outputDir.absolutePath)
         put("purchase", acquireLicense)
+        put("platform", platform)
     }, onEvent).decode()
 
     // --- FairPlay ------------------------------------------------------------

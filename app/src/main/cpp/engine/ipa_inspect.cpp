@@ -235,6 +235,14 @@ Json inspect_ipa(const std::string& path) {
     else if (main_encrypted) encrypted = Json(*main_encrypted);
 
     bool has_metadata = archive.find("iTunesMetadata.plist").has_value();
+    Json::Array supported_platforms;
+    if (info) {
+        if (const Plist* platforms = info->get("CFBundleSupportedPlatforms"); platforms && platforms->as_array()) {
+            for (const Plist& entry : *platforms->as_array()) {
+                if (const std::string* platform = entry.as_string()) supported_platforms.push_back(Json(*platform));
+            }
+        }
+    }
     Json name = text("CFBundleDisplayName");
     if (name.is_null()) name = text("CFBundleName");
     std::string bundle_directory = app_dir.substr(std::string("Payload/").size());
@@ -246,6 +254,7 @@ Json inspect_ipa(const std::string& path) {
                          {"minimumOsVersion", text("MinimumOSVersion")},
                          {"executable", executable},
                          {"bundleDirectory", bundle_directory},
+                         {"supportedPlatforms", Json(std::move(supported_platforms))},
                          {"encryption", encryption},
                          {"encrypted", encrypted},
                          {"machOImages", uint64_t(images)},

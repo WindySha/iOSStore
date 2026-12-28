@@ -90,6 +90,10 @@
     <string name="detail_getting_license">Getting…</string>
     <string name="detail_preview">Preview</string>
     <string name="detail_preview_ipad">Preview (iPad)</string>
+    <string name="detail_preview_tvos">Preview (Apple TV)</string>
+    <string name="platform_ios">iOS</string>
+    <string name="platform_apple_tv">Apple TV</string>
+    <string name="badge_tvos">tvOS</string>
     <string name="detail_whats_new">What’s New</string>
     <string name="detail_description">Description</string>
     <string name="detail_information">Information</string>
@@ -113,6 +117,7 @@
     <string name="info_size">Size</string>
     <string name="info_compatibility">Compatibility</string>
     <string name="info_compatibility_value">iOS %1$s or later</string>
+    <string name="info_compatibility_tvos_value">tvOS %1$s or later</string>
     <string name="info_age_rating">Age rating</string>
     <string name="info_language">Language</string>
     <string name="info_languages_count">%1$s +%2$d more</string>
@@ -154,6 +159,7 @@
     <string name="developer_title">Developer</string>
     <string name="developer_subtitle">%1$s App Store</string>
     <string name="developer_empty">This developer has no iOS apps in the current region</string>
+    <string name="developer_empty_tvos">This developer has no Apple TV apps in the current region</string>
     <string name="developer_count">%1$d apps</string>
 
     <!-- Library -->
@@ -206,6 +212,11 @@
     <string name="downloads_cant_open_target">Couldn’t open %1$s</string>
     <string name="downloads_no_target_title">No iOS container installed</string>
     <string name="downloads_no_target_text">Install iDroid or IpaBox first to run downloaded IPAs on this device.</string>
+    <string name="downloads_tvos_no_idroid_title">Apple TV (tvOS) IPA</string>
+    <string name="downloads_tvos_no_idroid_text">IpaBox supports iOS/iPadOS only. Install iDroid for experimental tvOS support, or save/share this IPA to sideload onto Apple TV.</string>
+    <string name="downloads_action_save">Save IPA</string>
+    <string name="downloads_action_share">Share IPA</string>
+    <string name="downloads_action_get_idroid">Get iDroid</string>
     <string name="downloads_delete_title">Delete \"%1$s\"?</string>
     <string name="downloads_delete_text">You can remove just the record, or delete the downloaded IPA file too.</string>
     <string name="downloads_delete_file">Delete file</string>

@@ -190,11 +190,18 @@ object Routes {
     const val FairPlayGuide = "fairplay_guide"
     const val OpenSourceLicenses = "open_source_licenses"
 
-    fun app(id: Long, country: String? = null) = "app/$id" + (country?.let { "?country=$it" } ?: "")
-    fun versions(id: Long, bundleId: String, name: String, icon: String?) =
-        "versions/$id?bundle=${Uri.encode(bundleId)}&name=${Uri.encode(name)}&icon=${Uri.encode(icon.orEmpty())}"
+    fun app(id: Long, country: String? = null, platform: String? = null): String {
+        val params = buildList {
+            country?.takeIf { it.isNotBlank() }?.let { add("country=${Uri.encode(it)}") }
+            platform?.takeIf { it.isNotBlank() && it != "iphone" }?.let { add("platform=${Uri.encode(it)}") }
+        }
+        return "app/$id" + if (params.isEmpty()) "" else "?${params.joinToString("&")}"
+    }
+    fun versions(id: Long, bundleId: String, name: String, icon: String?, platform: String = "iphone") =
+        "versions/$id?bundle=${Uri.encode(bundleId)}&name=${Uri.encode(name)}&icon=${Uri.encode(icon.orEmpty())}&platform=${Uri.encode(platform)}"
     fun reviews(id: Long, name: String) = "reviews/$id?name=${Uri.encode(name)}"
-    fun developer(id: Long, name: String) = "developer/$id?name=${Uri.encode(name)}"
+    fun developer(id: Long, name: String, platform: String = "iphone") =
+        "developer/$id?name=${Uri.encode(name)}&platform=${Uri.encode(platform)}"
 }
 
 private data class Tab(val route: String, @androidx.annotation.StringRes val labelRes: Int, val icon: ImageVector, val selectedIcon: ImageVector)
@@ -213,6 +220,7 @@ data class PendingDownloadGuard(
     val icon: String?,
     val version: String,
     val externalVersionId: String,
+    val platform: String = "iphone",
     val reason: DownloadCheckResult,
 )
 
@@ -226,7 +234,8 @@ class Actions(
     private val notify: (String) -> Unit,
     private val onGuard: (PendingDownloadGuard) -> Unit = {},
 ) {
-    fun openApp(id: Long, country: String? = null) = nav.navigate(Routes.app(id, country))
+    fun openApp(id: Long, country: String? = null, platform: String? = null) =
+        nav.navigate(Routes.app(id, country, platform))
 
     /** Switch to one of the bottom tabs. */
     fun openTab(route: String) = selectTab(nav, route)
@@ -246,8 +255,18 @@ class Actions(
         appRegion: String? = null,
         isPaid: Boolean = false,
         priceLabel: String? = null,
+        platform: String = "iphone",
     ) {
-        when (val existing = DownloadMatcher.stateFor(graph.downloads.tasks.value, id, bundleId, version, externalVersionId)) {
+        when (
+            val existing = DownloadMatcher.stateFor(
+                graph.downloads.tasks.value,
+                id,
+                bundleId,
+                version,
+                externalVersionId,
+                platform = platform,
+            )
+        ) {
             is AppDownloadState.Queued, is AppDownloadState.Downloading -> {
                 notify(context.getString(R.string.toast_already_downloading, name))
                 return
@@ -277,12 +296,13 @@ class Actions(
                     icon = icon,
                     version = version,
                     externalVersionId = externalVersionId,
+                    platform = platform,
                     reason = check,
                 ),
             )
             return
         }
-        enqueueDownload(id, bundleId, name, icon, version, externalVersionId)
+        enqueueDownload(id, bundleId, name, icon, version, externalVersionId, platform)
     }
 
     internal fun enqueueDownload(
@@ -292,13 +312,14 @@ class Actions(
         icon: String?,
         version: String,
         externalVersionId: String = "",
+        platform: String = "iphone",
     ) {
         if (graph.session.account.value == null) {
             notify(context.getString(R.string.toast_need_login))
             requestLogin()
             return
         }
-        when (val result = graph.downloads.enqueue(id, bundleId, name, icon, version, externalVersionId)) {
+        when (val result = graph.downloads.enqueue(id, bundleId, name, icon, version, externalVersionId, platform)) {
             is EnqueueResult.Started -> notify(context.getString(R.string.toast_queued, name))
             is EnqueueResult.AlreadyActive -> notify(context.getString(R.string.toast_already_downloading, name))
             is EnqueueResult.AlreadyDownloaded -> {
@@ -340,7 +361,7 @@ private fun MainScreen(
     LaunchedEffect(link) {
         val target = link ?: return@LaunchedEffect
         if (target.tab == null && target.appId == null) return@LaunchedEffect
-        pendingLink.value = target.copy(tab = null, appId = null, country = null)
+        pendingLink.value = target.copy(tab = null, appId = null, country = null, platform = null)
             .takeIf { it.importFpauthUri != null }
         // Debug builds only: `--es tab login` opens the sign-in screen for UI checks.
         if (BuildConfig.DEBUG && target.tab == "login") {
@@ -348,7 +369,7 @@ private fun MainScreen(
             return@LaunchedEffect
         }
         target.tab?.let { selectTab(nav, it) }
-        target.appId?.let { nav.navigate(Routes.app(it, target.country)) }
+        target.appId?.let { nav.navigate(Routes.app(it, target.country, target.platform)) }
     }
 
     Scaffold(
@@ -416,21 +437,28 @@ private fun MainScreen(
                 OpenSourceLicensesScreen(onBack = { nav.popBackStack() })
             }
             composable(
-                "app/{id}?country={country}",
+                "app/{id}?country={country}&platform={platform}",
                 arguments = listOf(
                     navArgument("id") { type = NavType.LongType },
                     navArgument("country") { type = NavType.StringType; nullable = true; defaultValue = null },
+                    navArgument("platform") { type = NavType.StringType; nullable = true; defaultValue = null },
                 ),
             ) { entry ->
-                AppDetailScreen(actions, entry.arguments!!.getLong("id"), entry.arguments?.getString("country"))
+                AppDetailScreen(
+                    actions,
+                    entry.arguments!!.getLong("id"),
+                    entry.arguments?.getString("country"),
+                    entry.arguments?.getString("platform"),
+                )
             }
             composable(
-                "versions/{id}?bundle={bundle}&name={name}&icon={icon}",
+                "versions/{id}?bundle={bundle}&name={name}&icon={icon}&platform={platform}",
                 arguments = listOf(
                     navArgument("id") { type = NavType.LongType },
                     navArgument("bundle") { type = NavType.StringType; defaultValue = "" },
                     navArgument("name") { type = NavType.StringType; defaultValue = "" },
                     navArgument("icon") { type = NavType.StringType; defaultValue = "" },
+                    navArgument("platform") { type = NavType.StringType; defaultValue = "iphone" },
                 ),
             ) { entry ->
                 val args = entry.arguments!!
@@ -440,6 +468,7 @@ private fun MainScreen(
                     args.getString("bundle").orEmpty(),
                     args.getString("name").orEmpty(),
                     args.getString("icon")?.takeIf { it.isNotEmpty() },
+                    args.getString("platform").orEmpty().ifBlank { "iphone" },
                 )
             }
             composable(
@@ -452,13 +481,19 @@ private fun MainScreen(
                 ReviewsScreen(actions, entry.arguments!!.getLong("id"), entry.arguments?.getString("name").orEmpty())
             }
             composable(
-                "developer/{id}?name={name}",
+                "developer/{id}?name={name}&platform={platform}",
                 arguments = listOf(
                     navArgument("id") { type = NavType.LongType },
                     navArgument("name") { type = NavType.StringType; defaultValue = "" },
+                    navArgument("platform") { type = NavType.StringType; defaultValue = "iphone" },
                 ),
             ) { entry ->
-                DeveloperScreen(actions, entry.arguments!!.getLong("id"), entry.arguments?.getString("name").orEmpty())
+                DeveloperScreen(
+                    actions,
+                    entry.arguments!!.getLong("id"),
+                    entry.arguments?.getString("name").orEmpty(),
+                    entry.arguments?.getString("platform").orEmpty().ifBlank { "iphone" },
+                )
             }
         }
     }
@@ -532,6 +567,7 @@ private fun MainScreen(
                                     pending.icon,
                                     pending.version,
                                     pending.externalVersionId,
+                                    pending.platform,
                                 )
                             },
                         ) {
