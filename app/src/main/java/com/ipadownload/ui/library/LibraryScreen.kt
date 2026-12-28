@@ -234,6 +234,7 @@ fun LibraryScreen(actions: Actions) {
                                             )
                                         },
                                         downloadState = downloadState,
+                                        isAppleTv = detail?.isTvOnly == true,
                                     )
                                 }
                                 item {

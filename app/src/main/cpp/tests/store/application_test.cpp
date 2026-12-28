@@ -294,3 +294,76 @@ TEST(application_download_end_to_end_with_fake_store) {
           }) != "<no error>");
     set_amd_provider_factory(nullptr);
 }
+
+TEST(application_download_appletv_end_to_end_with_fake_store) {
+    configure();
+    application_context().accounts().save([] {
+        Account account = fixture("person@example.test", "123456", "143441-1,29", "token");
+        account.pod = "42";
+        return account;
+    }());
+    auto amd = std::make_shared<FakeAmdState>();
+    set_amd_provider_factory([amd](const std::string&) { return std::make_unique<FakeAmdProvider>(amd); });
+
+    std::string ipa_path = fs::join(test::temp_dir(), "tv_store.ipa");
+    write_zip(ipa_path,
+              {{"Payload/TvApp.app/Info.plist",
+                to_bytes(R"(<plist version="1.0"><dict><key>CFBundleExecutable</key><string>TvApp</string><key>CFBundleSupportedPlatforms</key><array><string>AppleTVOS</string></array></dict></plist>)")},
+               {"Payload/TvApp.app/TvApp", to_bytes("tv-executable")}});
+    Bytes ipa = fs::read_file(ipa_path);
+    bool saw_tv_lookup = false;
+    bool saw_atv9_mdm = false;
+    std::string output_dir = test::temp_dir();
+    ScopedClient client([&](const RecordedRequest& request) -> FakeResponse {
+        const std::string& url = request.url;
+        if (url.starts_with("https://itunes.apple.com/lookup?")) {
+            saw_tv_lookup = url.find("entity=tvSoftware") != std::string::npos;
+            return respond(200,
+                           R"({"resultCount":1,"results":[{"trackId":42,"bundleId":"com.example.tvapp","trackName":"TV Fixture","version":"2.0.0","price":0,"supportedDevices":["AppleTV4"]}]})");
+        }
+        if (url.starts_with("https://uclient-api.itunes.apple.com/WebObjects/MZStorePlatform.woa/wa/lookup?")) {
+            if (url.find("platform=atv9") != std::string::npos) {
+                saw_atv9_mdm = true;
+                return respond(200, R"({"results":{"42":{"offers":[{"version":{"externalId":202}}]}}})");
+            }
+            return respond(200, R"({"results":{}})");
+        }
+        if (url.starts_with("https://init.itunes.apple.com/bag.xml")) return plist_reply(R"({"urlBag": {}})");
+        if (url.starts_with("https://p42-buy.itunes.apple.com/WebObjects/MZFinance.woa/wa/volumeStoreDownloadProduct")) {
+            CHECK(request.body && to_string(*request.body).find("202") != std::string::npos);
+            FakeResponse reply = plist_reply(
+                R"({"songList": [{"URL": "https://iosapps.itunes.apple.com/tvapp.ipa", "sinfs": [{"id": 0, "sinf": "AQID"}], "metadata": {"itemId": 42, "softwareVersionBundleId": "com.example.tvapp", "softwareVersionExternalIdentifier": "202", "bundleShortVersionString": "2.0.0"}}]})");
+            Plist value = Plist::parse(reply.body);
+            Plist* item = &(*value.get("songList")->as_array())[0];
+            Plist sinf = Plist::dictionary();
+            sinf.set("id", Plist(int64_t(0)));
+            sinf.set("sinf", Plist(to_bytes("tv-sinf-bytes")));
+            item->set("sinfs", Plist(Plist::Array{sinf}));
+            reply.body = value.to_xml();
+            return reply;
+        }
+        if (url == "https://iosapps.itunes.apple.com/tvapp.ipa") {
+            FakeResponse reply;
+            reply.status = 200;
+            reply.body = ipa;
+            return reply;
+        }
+        CHECK(false);
+        return respond(404, "");
+    });
+
+    DownloadRequest request;
+    request.app_id = 42;
+    request.output_dir = output_dir;
+    request.platform = Platform::Appletv;
+    DownloadResult result = op::Operation().run([&] { return download(request); });
+    set_amd_provider_factory(nullptr);
+    CHECK(saw_tv_lookup);
+    CHECK(saw_atv9_mdm);
+    CHECK_EQ(result.output, fs::join(output_dir, "com.example.tvapp_42_2.0.0.ipa"));
+    zip::Archive archive = zip::Archive::open_file(result.output);
+    CHECK_EQ(to_string(archive.read("Payload/TvApp.app/TvApp")), "tv-executable");
+    CHECK_EQ(to_string(archive.read("Payload/TvApp.app/SC_Info/TvApp.sinf")), "tv-sinf-bytes");
+    Plist metadata = Plist::parse(archive.read("iTunesMetadata.plist"));
+    CHECK_EQ_V(*metadata.get("apple-id")->as_string(), "person@example.test");
+}

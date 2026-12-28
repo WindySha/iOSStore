@@ -11,6 +11,7 @@
 
 #include "core/json.h"
 #include "core/sap_config.h"
+#include "store/platform.h"
 
 namespace ipa::store {
 
@@ -37,13 +38,14 @@ void logout();
 
 // --- Library -------------------------------------------------------------------
 // Returns true when the account already owned the app (LicenseAlreadyExists).
-bool purchase(int64_t app_id, const std::string& bundle_id);
+bool purchase(int64_t app_id, const std::string& bundle_id, Platform platform = Platform::Iphone);
 // OwnedAppsOutput: {"count","totalCount","page","apps":[App...]} (serde names).
-Json purchases(size_t page, size_t limit);
+Json purchases(size_t page, size_t limit, std::optional<Platform> platform = Platform::Iphone);
 // ListVersionsOutput: {"externalVersionIdentifiers":[..],"latestExternalVersionID":".."}.
-Json versions(int64_t app_id, const std::string& bundle_id);
+Json versions(int64_t app_id, const std::string& bundle_id, Platform platform = Platform::Iphone);
 // VersionMetadata: {"displayVersion","releaseDate"}.
-Json version_metadata(int64_t app_id, const std::string& bundle_id, const std::string& version_id);
+Json version_metadata(int64_t app_id, const std::string& bundle_id, const std::string& version_id,
+                      Platform platform = Platform::Iphone);
 
 // --- Download ------------------------------------------------------------------
 struct DownloadRequest {
@@ -52,12 +54,13 @@ struct DownloadRequest {
     std::string external_version_id;
     std::string output_dir;
     bool purchase = true;  // acquire a free license when required
+    Platform platform = Platform::Iphone;
 };
 struct DownloadResult {
     std::string output;
     bool purchased = false;
 };
-// application::download with platform iPhone, no FairPlay post-processing.
+// application::download for the requested platform, no FairPlay post-processing.
 DownloadResult download(const DownloadRequest& request);
 
 // Two-letter country code for a storefront id ("143465-19,29" -> "CN").

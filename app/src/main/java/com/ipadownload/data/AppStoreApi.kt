@@ -56,31 +56,45 @@ class AppStoreApi(private val client: OkHttpClient = defaultClient()) {
         results(url)
     }
 
-    suspend fun lookup(id: Long, country: String): StoreApp? = lookupIds(listOf(id), country).firstOrNull()
+    suspend fun lookup(id: Long, country: String, device: Device = Device.iPhone): StoreApp? =
+        lookupIds(listOf(id), country, device = device).firstOrNull()
 
-    suspend fun lookupBundle(bundleId: String, country: String): StoreApp? =
-        cache.getOrPut("bundle|${country.lowercase()}|$bundleId") {
-            results(lookupUrl(country).addQueryParameter("bundleId", bundleId).build()).firstOrNull()
+    suspend fun lookupBundle(bundleId: String, country: String, device: Device = Device.iPhone): StoreApp? {
+        val entity = device.lookupEntity
+        return cache.getOrPut("bundle|${country.lowercase()}|${entity.orEmpty()}|$bundleId") {
+            val builder = lookupUrl(country).addQueryParameter("bundleId", bundleId)
+            if (entity != null) builder.addQueryParameter("entity", entity)
+            results(builder.build()).firstOrNull()
         }
+    }
 
     /** Batched lookup (Apple accepts comma-separated IDs; 150 per request keeps URLs short). */
-    suspend fun lookupIds(ids: List<Long>, country: String, refresh: Boolean = false): List<StoreApp> {
+    suspend fun lookupIds(
+        ids: List<Long>,
+        country: String,
+        refresh: Boolean = false,
+        device: Device = Device.iPhone,
+    ): List<StoreApp> {
         if (ids.isEmpty()) return emptyList()
         val wanted = ids.distinct()
         val region = country.lowercase()
+        val entity = device.lookupEntity
+        val entityKey = entity.orEmpty()
         // Serve whatever is already cached per-id; only fetch the misses.
         val cached = HashMap<Long, StoreApp>()
         val missing = ArrayList<Long>()
         for (id in wanted) {
-            val hit = if (refresh) null else cache.peek<StoreApp>("app|$region|$id")
+            val hit = if (refresh) null else cache.peek<StoreApp>("app|$region|$entityKey|$id")
             if (hit != null) cached[id] = hit.value else missing.add(id)
         }
         if (missing.isNotEmpty()) {
             missing.chunked(150).forEach { chunk ->
-                val fetched = results(lookupUrl(country).addQueryParameter("id", chunk.joinToString(",")).build())
+                val builder = lookupUrl(country).addQueryParameter("id", chunk.joinToString(","))
+                if (entity != null) builder.addQueryParameter("entity", entity)
+                val fetched = results(builder.build())
                 fetched.forEach { app ->
                     cached[app.trackId] = app
-                    cache.put("app|$region|${app.trackId}", app)
+                    cache.put("app|$region|$entityKey|${app.trackId}", app)
                 }
             }
         }
@@ -89,11 +103,11 @@ class AppStoreApi(private val client: OkHttpClient = defaultClient()) {
     }
 
     /** Every app published by a developer (artist) ID. */
-    suspend fun developerApps(artistId: Long, country: String): List<StoreApp> =
-        cache.getOrPut("developer|${country.lowercase()}|$artistId") {
+    suspend fun developerApps(artistId: Long, country: String, device: Device = Device.iPhone): List<StoreApp> =
+        cache.getOrPut("developer|${country.lowercase()}|${device.enginePlatform}|$artistId") {
             val url = lookupUrl(country)
                 .addQueryParameter("id", artistId.toString())
-                .addQueryParameter("entity", "software")
+                .addQueryParameter("entity", if (device.isTv) "tvSoftware" else "software")
                 .addQueryParameter("limit", "200")
                 .build()
             results(url)
@@ -111,7 +125,8 @@ class AppStoreApi(private val client: OkHttpClient = defaultClient()) {
     /** Chart with each entry enriched by one batched Lookup (version, size, rating, ...). */
     suspend fun chartWithDetails(type: ChartType, country: String, genre: Int, limit: Int = 100, refresh: Boolean = false): List<ChartEntry> {
         val entries = chart(type, country, genre, limit, refresh)
-        val details = runCatching { lookupIds(entries.map { it.id }, country, refresh) }.getOrDefault(emptyList())
+        val details = runCatching { lookupIds(entries.map { it.id }, country, refresh, device = type.device) }
+            .getOrDefault(emptyList())
             .associateBy { it.trackId }
         return entries.map { entry -> entry.copy(details = details[entry.id]) }
     }
@@ -226,6 +241,10 @@ class AppStoreApi(private val client: OkHttpClient = defaultClient()) {
         /** Country code from an apps.apple.com link ("https://apps.apple.com/cn/app/…"). */
         fun countryFromLink(text: String): String? =
             Regex("apps\\.apple\\.com/([a-z]{2})/").find(text)?.groupValues?.get(1)?.uppercase()
+
+        /** Platform hint from an apps.apple.com link (e.g. "?platform=appleTV"). */
+        fun platformFromLink(text: String): String? =
+            if (Regex("[?&]platform=appletv(?=&|$)", RegexOption.IGNORE_CASE).containsMatchIn(text)) "appletv" else null
     }
 }
 

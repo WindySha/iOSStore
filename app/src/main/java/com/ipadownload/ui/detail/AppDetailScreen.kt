@@ -72,6 +72,7 @@ import com.ipadownload.core.DownloadEligibility
 import com.ipadownload.core.EngineException
 import com.ipadownload.core.ErrorFormatter
 import com.ipadownload.data.Countries
+import com.ipadownload.data.Device
 import com.ipadownload.data.StoreApp
 import com.ipadownload.download.AppDownloadState
 import com.ipadownload.download.DownloadMatcher
@@ -84,7 +85,9 @@ import com.ipadownload.ui.components.ErrorState
 import com.ipadownload.ui.components.InfoRow
 import com.ipadownload.ui.components.PrimaryButton
 import com.ipadownload.ui.components.SectionCard
+import com.ipadownload.ui.components.Segmented
 import com.ipadownload.ui.components.SoftButton
+import com.ipadownload.ui.components.StatusPill
 import com.ipadownload.ui.components.TopBar
 import com.ipadownload.ui.components.copyText
 import com.ipadownload.ui.components.flagEmoji
@@ -99,6 +102,10 @@ class AppDetailViewModel(application: Application) : AndroidViewModel(applicatio
     private val graph = (application as IpaApp).graph
 
     var app by mutableStateOf<StoreApp?>(null); private set
+    var iosApp by mutableStateOf<StoreApp?>(null); private set
+    var tvApp by mutableStateOf<StoreApp?>(null); private set
+    var selectedPlatform by mutableStateOf("iphone"); private set
+    val supportsBothPlatforms: Boolean get() = iosApp != null && tvApp != null
     var country by mutableStateOf(""); private set
     var unavailableInAccountRegion by mutableStateOf<String?>(null); private set
     var loading by mutableStateOf(false); private set
@@ -106,15 +113,18 @@ class AppDetailViewModel(application: Application) : AndroidViewModel(applicatio
     var related by mutableStateOf<List<StoreApp>>(emptyList()); private set
     var licensing by mutableStateOf(false); private set
     private var loadedId: Long? = null
+    private var loadedPlatform: String? = null
 
-    fun load(id: Long, requestedCountry: String?, force: Boolean = false) {
-        if (!force && loadedId == id) return
+    fun load(id: Long, requestedCountry: String?, requestedPlatform: String? = null, force: Boolean = false) {
+        if (!force && loadedId == id && loadedPlatform == requestedPlatform && app != null) return
         loadedId = id
+        loadedPlatform = requestedPlatform
         loading = true
         error = null
         unavailableInAccountRegion = null
         viewModelScope.launch {
             try {
+                val desiredDevice = Device.fromPlatform(requestedPlatform)
                 // Try the requested region, then the browsing and account regions, then US/CN.
                 val candidates = listOfNotNull(
                     requestedCountry,
@@ -123,31 +133,72 @@ class AppDetailViewModel(application: Application) : AndroidViewModel(applicatio
                     "US",
                     "CN",
                 ).map { it.uppercase() }.distinct()
-                var found: StoreApp? = null
+                var resolvedCountry = ""
+                var initialFound: StoreApp? = null
                 for (candidate in candidates) {
-                    found = graph.api.lookup(id, candidate)
+                    val found = graph.api.lookup(id, candidate, desiredDevice)
+                        ?: if (desiredDevice.isTv) graph.api.lookup(id, candidate, Device.iPhone) else null
                     if (found != null) {
-                        country = candidate
+                        resolvedCountry = candidate
+                        initialFound = found
                         break
                     }
                 }
-                app = found
-                if (found == null) error = getApplication<android.app.Application>().getString(R.string.detail_not_found, id.toString(), candidates.joinToString("/"))
-                val accountCountry = graph.session.account.value?.country?.uppercase()
-                if (found != null && accountCountry != null && !country.equals(accountCountry, ignoreCase = true)) {
-                    val inAccountRegion = runCatching { graph.api.lookup(id, accountCountry) }.getOrNull()
-                    if (inAccountRegion == null) unavailableInAccountRegion = accountCountry
+                if (initialFound == null) {
+                    app = null
+                    iosApp = null
+                    tvApp = null
+                    country = ""
+                    error = getApplication<android.app.Application>().getString(R.string.detail_not_found, id.toString(), candidates.joinToString("/"))
+                    return@launch
                 }
-                found?.artistId?.let { artist ->
-                    related = runCatching { graph.api.developerApps(artist, country) }.getOrDefault(emptyList())
-                        .filter { it.trackId != id }
-                }
+                country = resolvedCountry
+                val iosCandidate = runCatching { graph.api.lookup(id, resolvedCountry, Device.iPhone) }.getOrNull()
+                val tvCandidate = runCatching { graph.api.lookup(id, resolvedCountry, Device.AppleTV) }.getOrNull()
+                val resolvedIos = iosCandidate?.takeUnless { it.isTvOnly }
+                    ?.takeIf { it.supportsIos || !it.supportsAppleTv }
+                val resolvedTv = tvCandidate?.takeIf { it.supportsAppleTv }
+                iosApp = resolvedIos
+                tvApp = resolvedTv
+                val pickTv = (desiredDevice.isTv && resolvedTv != null) || (resolvedIos == null && resolvedTv != null)
+                selectedPlatform = if (pickTv) "appletv" else "iphone"
+                val chosen = if (pickTv) resolvedTv else (resolvedIos ?: initialFound)
+                app = chosen
+                refreshRegionAndRelated(id, chosen)
             } catch (e: Exception) {
                 error = e.message ?: e.toString()
             } finally {
                 loading = false
             }
         }
+    }
+
+    fun switchPlatform(target: String) {
+        val normalized = if (target.equals("appletv", ignoreCase = true)) "appletv" else "iphone"
+        if (normalized == selectedPlatform) return
+        val chosen = if (normalized == "appletv") tvApp else iosApp
+        if (chosen == null) return
+        selectedPlatform = normalized
+        app = chosen
+        unavailableInAccountRegion = null
+        viewModelScope.launch {
+            refreshRegionAndRelated(chosen.trackId, chosen)
+        }
+    }
+
+    private suspend fun refreshRegionAndRelated(id: Long, target: StoreApp?) {
+        val activeDevice = Device.fromPlatform(selectedPlatform)
+        val accountCountry = graph.session.account.value?.country?.uppercase()
+        unavailableInAccountRegion = if (target != null && accountCountry != null && !country.equals(accountCountry, ignoreCase = true)) {
+            val inAccountRegion = runCatching { graph.api.lookup(id, accountCountry, activeDevice) }.getOrNull()
+            if (inAccountRegion == null) accountCountry else null
+        } else {
+            null
+        }
+        related = target?.artistId?.let { artist ->
+            runCatching { graph.api.developerApps(artist, country, activeDevice) }.getOrDefault(emptyList())
+                .filter { it.trackId != id }
+        }.orEmpty()
     }
 
     fun acquireLicense(onResult: (String) -> Unit, onLogin: () -> Unit) {
@@ -159,7 +210,7 @@ class AppDetailViewModel(application: Application) : AndroidViewModel(applicatio
         licensing = true
         viewModelScope.launch {
             try {
-                val owned = graph.engine.purchase(target.trackId, target.bundleId)
+                val owned = graph.engine.purchase(target.trackId, target.bundleId, selectedPlatform)
                 val app = getApplication<android.app.Application>()
                 onResult(if (owned) app.getString(R.string.license_owned) else app.getString(R.string.license_acquired))
             } catch (e: EngineException) {
@@ -173,21 +224,25 @@ class AppDetailViewModel(application: Application) : AndroidViewModel(applicatio
 }
 
 @Composable
-fun AppDetailScreen(actions: Actions, id: Long, country: String?) {
-    val vm: AppDetailViewModel = viewModel(key = "detail-$id")
+fun AppDetailScreen(actions: Actions, id: Long, country: String?, platform: String? = null) {
+    val vm: AppDetailViewModel = viewModel(key = "detail-$id-${platform.orEmpty()}")
     val context = LocalContext.current
     val browsingCountry by actions.graph.settings.country.collectAsState()
-    var initialCountry by remember(id) { mutableStateOf(country) }
-    var lastBrowsing by remember(id) { mutableStateOf(browsingCountry) }
-    LaunchedEffect(id, browsingCountry) {
+    var initialCountry by remember(id, platform) { mutableStateOf(country) }
+    var lastBrowsing by remember(id, platform) { mutableStateOf(browsingCountry) }
+    LaunchedEffect(id, platform, browsingCountry) {
         val switched = !browsingCountry.equals(lastBrowsing, ignoreCase = true)
         lastBrowsing = browsingCountry
         if (switched) initialCountry = null
-        vm.load(id, initialCountry, force = switched)
+        vm.load(id, initialCountry, platform, force = switched)
     }
     val app = vm.app
-    val shots = app?.let { it.screenshotUrls.ifEmpty { it.ipadScreenshotUrls } }.orEmpty()
-    var previewIndex by remember(id) { mutableStateOf<Int?>(null) }
+    val isTv = vm.selectedPlatform == "appletv"
+    val shots = app?.let {
+        if (isTv) it.appletvScreenshotUrls.ifEmpty { it.screenshotUrls.ifEmpty { it.ipadScreenshotUrls } }
+        else it.screenshotUrls.ifEmpty { it.ipadScreenshotUrls }
+    }.orEmpty()
+    var previewIndex by remember(id, vm.selectedPlatform) { mutableStateOf<Int?>(null) }
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize()) {
         TopBar(
@@ -205,14 +260,44 @@ fun AppDetailScreen(actions: Actions, id: Long, country: String?) {
         )
         when {
             vm.loading && app == null -> CenteredLoading()
-            app == null -> ErrorState(vm.error ?: stringResource(R.string.detail_load_failed)) { vm.load(id, country, force = true) }
+            app == null -> ErrorState(vm.error ?: stringResource(R.string.detail_load_failed)) { vm.load(id, country, platform, force = true) }
             else -> LazyColumn(contentPadding = PaddingValues(bottom = 32.dp)) {
-                item { Header(app, actions) }
+                item { Header(app, vm, actions) }
+                if (vm.supportsBothPlatforms) {
+                    item {
+                        Box(
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 6.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Segmented(
+                                items = listOf("iphone", "appletv"),
+                                selected = vm.selectedPlatform,
+                                label = {
+                                    stringResource(
+                                        if (it == "appletv") R.string.platform_apple_tv else R.string.platform_ios,
+                                    )
+                                },
+                                onSelect = vm::switchPlatform,
+                            )
+                        }
+                        Spacer(Modifier.height(6.dp))
+                    }
+                }
                 item { Stats(app) }
                 item { ActionBar(app, vm, actions) }
                 if (shots.isNotEmpty()) {
                     item {
-                        SectionTitle(stringResource(if (app.screenshotUrls.isEmpty()) R.string.detail_preview_ipad else R.string.detail_preview))
+                        SectionTitle(
+                            stringResource(
+                                when {
+                                    isTv -> R.string.detail_preview_tvos
+                                    app.screenshotUrls.isEmpty() -> R.string.detail_preview_ipad
+                                    else -> R.string.detail_preview
+                                },
+                            ),
+                        )
                         LazyRow(
                             contentPadding = PaddingValues(horizontal = 20.dp),
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -239,7 +324,7 @@ fun AppDetailScreen(actions: Actions, id: Long, country: String?) {
                         SectionCard { ExpandableText(app.description) }
                     }
                 }
-                item { Information(app, vm.country) }
+                item { Information(app, vm.country, vm.selectedPlatform) }
                 if (vm.related.isNotEmpty()) {
                     item {
                         Row(
@@ -256,11 +341,13 @@ fun AppDetailScreen(actions: Actions, id: Long, country: String?) {
                                 overflow = TextOverflow.Ellipsis,
                             )
                             TextButton(onClick = {
-                                app.artistId?.let { actions.nav.navigate(Routes.developer(it, app.artistName)) }
+                                app.artistId?.let { actions.nav.navigate(Routes.developer(it, app.artistName, vm.selectedPlatform)) }
                             }) { Text(stringResource(R.string.detail_see_all, vm.related.size + 1)) }
                         }
                     }
-                    items(vm.related.take(5), key = { it.trackId }) { StoreAppRow(it, actions, appRegion = vm.country) }
+                    items(vm.related.take(5), key = { it.trackId }) {
+                        StoreAppRow(it, actions, appRegion = vm.country, platform = vm.selectedPlatform)
+                    }
                 }
             }
         }
@@ -314,10 +401,10 @@ private fun SectionTitle(text: String, trailing: String? = null) {
 }
 
 @Composable
-private fun Header(app: StoreApp, actions: Actions) {
+private fun Header(app: StoreApp, vm: AppDetailViewModel, actions: Actions) {
     val context = LocalContext.current
     Row(Modifier.padding(start = 20.dp, end = 20.dp, top = 4.dp, bottom = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-        AppIcon(app.icon, 104.dp)
+        AppIcon(app.icon, 104.dp, isAppleTv = vm.selectedPlatform == "appletv")
         Spacer(Modifier.width(16.dp))
         Column(Modifier.weight(1f)) {
             Text(app.trackName, style = MaterialTheme.typography.titleLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -329,9 +416,13 @@ private fun Header(app: StoreApp, actions: Actions) {
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.clickable {
-                    app.artistId?.let { actions.nav.navigate(Routes.developer(it, app.artistName)) }
+                    app.artistId?.let { actions.nav.navigate(Routes.developer(it, app.artistName, vm.selectedPlatform)) }
                 },
             )
+            if (!vm.supportsBothPlatforms && vm.selectedPlatform == "appletv") {
+                Spacer(Modifier.height(6.dp))
+                StatusPill(stringResource(R.string.badge_tvos), MaterialTheme.colorScheme.primary)
+            }
             Spacer(Modifier.height(6.dp))
             Row(
                 Modifier
@@ -421,7 +512,7 @@ private fun ActionBar(app: StoreApp, vm: AppDetailViewModel, actions: Actions) {
     val regionMismatch = vm.unavailableInAccountRegion != null ||
         DownloadEligibility.isRegionMismatch(accountCountry, vm.country)
     val isPaid = !app.isFree
-    val downloadState = DownloadMatcher.stateFor(tasks, app.trackId, app.bundleId, app.version)
+    val downloadState = DownloadMatcher.stateFor(tasks, app.trackId, app.bundleId, app.version, platform = vm.selectedPlatform)
     Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 14.dp)) {
         val downloadLabel = when {
             regionMismatch -> stringResource(R.string.detail_download_wrong_region)
@@ -438,6 +529,7 @@ private fun ActionBar(app: StoreApp, vm: AppDetailViewModel, actions: Actions) {
                 appRegion = vm.country.takeIf { it.isNotBlank() },
                 isPaid = isPaid,
                 priceLabel = app.priceLabel.takeIf { isPaid && it.isNotBlank() },
+                platform = vm.selectedPlatform,
             )
         }
         when (downloadState) {
@@ -585,7 +677,7 @@ private fun ActionBar(app: StoreApp, vm: AppDetailViewModel, actions: Actions) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             SoftButton(
                 stringResource(R.string.detail_versions),
-                onClick = { actions.nav.navigate(Routes.versions(app.trackId, app.bundleId, app.trackName, app.icon)) },
+                onClick = { actions.nav.navigate(Routes.versions(app.trackId, app.bundleId, app.trackName, app.icon, vm.selectedPlatform)) },
                 icon = Icons.Rounded.History,
                 modifier = Modifier.weight(1f),
             )
@@ -609,7 +701,7 @@ private fun ActionBar(app: StoreApp, vm: AppDetailViewModel, actions: Actions) {
 }
 
 @Composable
-private fun Information(app: StoreApp, country: String) {
+private fun Information(app: StoreApp, country: String, platform: String) {
     val context = LocalContext.current
     SectionTitle(stringResource(R.string.detail_information))
     SectionCard {
@@ -620,7 +712,13 @@ private fun Information(app: StoreApp, country: String) {
         InfoRow(stringResource(R.string.info_price), app.priceLabel.ifBlank { stringResource(R.string.price_free) })
         InfoRow(stringResource(R.string.info_category), (listOfNotNull(app.primaryGenreName) + app.genres).distinct().joinToString("、"))
         InfoRow(stringResource(R.string.info_size), app.sizeBytes?.let(::formatBytes) ?: "—")
-        InfoRow(stringResource(R.string.info_compatibility), stringResource(R.string.info_compatibility_value, app.minimumOsVersion ?: "—"))
+        InfoRow(
+            stringResource(R.string.info_compatibility),
+            stringResource(
+                if (platform == "appletv") R.string.info_compatibility_tvos_value else R.string.info_compatibility_value,
+                app.minimumOsVersion ?: "—",
+            ),
+        )
         InfoRow(stringResource(R.string.info_age_rating), app.trackContentRating ?: app.contentAdvisoryRating ?: "—")
         val languages = app.languageCodesISO2A
         InfoRow(

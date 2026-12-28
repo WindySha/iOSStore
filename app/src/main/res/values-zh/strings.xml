@@ -82,6 +82,10 @@
     <string name="detail_getting_license">获取中…</string>
     <string name="detail_preview">预览</string>
     <string name="detail_preview_ipad">预览（iPad）</string>
+    <string name="detail_preview_tvos">预览（Apple TV）</string>
+    <string name="platform_ios">iOS</string>
+    <string name="platform_apple_tv">Apple TV</string>
+    <string name="badge_tvos">tvOS</string>
     <string name="detail_whats_new">新功能</string>
     <string name="detail_description">简介</string>
     <string name="detail_information">信息</string>
@@ -105,6 +109,7 @@
     <string name="info_size">大小</string>
     <string name="info_compatibility">兼容性</string>
     <string name="info_compatibility_value">iOS %1$s 或更高</string>
+    <string name="info_compatibility_tvos_value">tvOS %1$s 或更高</string>
     <string name="info_age_rating">年龄分级</string>
     <string name="info_language">语言</string>
     <string name="info_languages_count">%1$s 等 %2$d 种</string>
@@ -143,6 +148,7 @@
     <string name="developer_title">开发者</string>
     <string name="developer_subtitle">%1$s区 App Store</string>
     <string name="developer_empty">这位开发者在当前地区没有 iOS 应用</string>
+    <string name="developer_empty_tvos">这位开发者在当前地区没有 Apple TV 应用</string>
     <string name="developer_count">共 %1$d 个应用</string>
 
     <string name="library_title">已购</string>
@@ -193,6 +199,11 @@
     <string name="downloads_cant_open_target">无法打开 %1$s</string>
     <string name="downloads_no_target_title">未安装 iOS 容器</string>
     <string name="downloads_no_target_text">请先安装 iDroid 或 IpaBox，再运行下载的 IPA 应用。</string>
+    <string name="downloads_tvos_no_idroid_title">Apple TV（tvOS）安装包</string>
+    <string name="downloads_tvos_no_idroid_text">IpaBox 仅支持 iOS/iPadOS。你可以安装支持实验性 tvOS 的 iDroid，或另存/分享该 IPA 以侧载到 Apple TV。</string>
+    <string name="downloads_action_save">另存 IPA</string>
+    <string name="downloads_action_share">分享 IPA</string>
+    <string name="downloads_action_get_idroid">获取 iDroid</string>
     <string name="downloads_delete_title">删除「%1$s」？</string>
     <string name="downloads_delete_text">可以只删除记录，或者连同已下载的 IPA 文件一起删除。</string>
     <string name="downloads_delete_file">删除文件</string>

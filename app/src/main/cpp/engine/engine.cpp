@@ -56,6 +56,12 @@ bool flag(const Json& args, std::string_view key, bool fallback) {
     return fallback;
 }
 
+store::Platform platform_arg(const Json& args, store::Platform fallback = store::Platform::Iphone) {
+    std::string raw = text(args, "platform");
+    if (raw.empty()) return fallback;
+    return store::parse_platform(raw).value_or(fallback);
+}
+
 void step(const Emit& emit, const char* id, const char* state, const std::string& detail) {
     if (emit) emit(Json::object({{"type", "step"}, {"id", id}, {"state", state}, {"detail", detail}}));
 }
@@ -136,21 +142,28 @@ Json dispatch(const std::string& method, const Json& args, int64_t id, const Emi
     }
     if (method == "purchase") {
         return run_operation(id, emit, [&] {
-            bool owned = store::purchase(number(args, "appId"), text(args, "bundleId"));
+            bool owned = store::purchase(number(args, "appId"), text(args, "bundleId"), platform_arg(args));
             return Json::object({{"alreadyOwned", owned}});
         });
     }
     if (method == "purchases") {
         int64_t page = std::max<int64_t>(1, number(args, "page"));
         int64_t limit = std::clamp<int64_t>(number(args, "limit"), 1, 1000);
-        return run_operation(id, emit, [&] { return store::purchases(size_t(page), size_t(limit)); });
+        std::string raw_platform = text(args, "platform");
+        std::optional<store::Platform> platform =
+            raw_platform.empty() ? std::optional<store::Platform>(store::Platform::Iphone)
+                                 : store::parse_platform(raw_platform);
+        return run_operation(id, emit, [&] { return store::purchases(size_t(page), size_t(limit), platform); });
     }
     if (method == "versions") {
-        return run_operation(id, emit, [&] { return store::versions(number(args, "appId"), text(args, "bundleId")); });
+        return run_operation(id, emit, [&] {
+            return store::versions(number(args, "appId"), text(args, "bundleId"), platform_arg(args));
+        });
     }
     if (method == "versionMetadata") {
         return run_operation(id, emit, [&] {
-            return store::version_metadata(number(args, "appId"), text(args, "bundleId"), text(args, "versionId"));
+            return store::version_metadata(number(args, "appId"), text(args, "bundleId"), text(args, "versionId"),
+                                           platform_arg(args));
         });
     }
     if (method == "download") {
@@ -161,6 +174,7 @@ Json dispatch(const std::string& method, const Json& args, int64_t id, const Emi
             request.external_version_id = text(args, "externalVersionId");
             request.output_dir = text(args, "outputDir");
             request.purchase = flag(args, "purchase", true);
+            request.platform = platform_arg(args);
             if (request.output_dir.empty()) bail("invalid download request: missing field `outputDir`");
             fs::create_dir_all(request.output_dir);
             auto result = store::download(request);

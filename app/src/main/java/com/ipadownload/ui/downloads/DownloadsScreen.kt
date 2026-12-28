@@ -75,6 +75,7 @@ import com.ipadownload.idroid.resolveActiveTargetInfo
 import com.ipadownload.ui.Actions
 import com.ipadownload.ui.Routes
 import com.ipadownload.ui.components.AppIcon
+import com.ipadownload.ui.components.appIconWidth
 import com.ipadownload.ui.components.EmptyState
 import com.ipadownload.ui.components.GetButton
 import com.ipadownload.ui.components.InstallTargetDialog
@@ -111,6 +112,7 @@ fun DownloadsScreen(actions: Actions) {
     var pendingSave by remember { mutableStateOf<File?>(null) }
     var confirmDelete by remember { mutableStateOf<DownloadTask?>(null) }
     var confirmEncrypted by remember { mutableStateOf<Pair<DownloadTask, InstallTarget>?>(null) }
+    var tvosNoIdroidTask by remember { mutableStateOf<DownloadTask?>(null) }
     var pickingConcurrency by remember { mutableStateOf(false) }
     var pickingInstallTarget by remember { mutableStateOf(false) }
     var missingInstallTarget by remember { mutableStateOf(false) }
@@ -134,10 +136,15 @@ fun DownloadsScreen(actions: Actions) {
     fun install(task: DownloadTask, explicitTarget: InstallTarget? = null) {
         val latestInfos = IDroid.allInfo(context)
         targetInfos = latestInfos
-        val target = explicitTarget?.takeIf { candidate -> latestInfos.any { it.target == candidate && it.installed } }
-            ?: resolveActiveTargetInfo(latestInfos, preferredTarget)?.target
+        val idroidInstalled = latestInfos.any { it.target == InstallTarget.IDROID && it.installed }
+        val target = when {
+            explicitTarget != null -> explicitTarget.takeIf { candidate -> latestInfos.any { it.target == candidate && it.installed } }
+            task.isAppleTv -> InstallTarget.IDROID.takeIf { idroidInstalled }
+            else -> resolveActiveTargetInfo(latestInfos, preferredTarget)?.target
+        }
         val file = task.installableFile
         when {
+            task.isAppleTv && target == null -> tvosNoIdroidTask = task
             target == null -> missingInstallTarget = true
             file == null && task.originalFile != null -> confirmEncrypted = task to target
             file != null -> runCatching { IDroid.install(context, file, target) }
@@ -224,8 +231,8 @@ fun DownloadsScreen(actions: Actions) {
                 TaskCard(
                     task = task,
                     accountCountry = account?.country,
-                    alternateTarget = alternateTarget,
-                    onOpen = { if (task.appId > 0) actions.openApp(task.appId) },
+                    alternateTarget = alternateTarget?.takeUnless { task.isAppleTv && it == InstallTarget.IPABOX },
+                    onOpen = { if (task.appId > 0) actions.openApp(task.appId, platform = task.platform) },
                     onCancel = { actions.graph.downloads.cancel(task.id) },
                     onRetry = { actions.graph.downloads.retry(task.id) },
                     onRedownload = { actions.graph.downloads.redownload(task.id) },
@@ -292,6 +299,42 @@ fun DownloadsScreen(actions: Actions) {
                 actions.graph.settings.setInstallTarget(it)
                 pickingInstallTarget = false
             },
+        )
+    }
+    tvosNoIdroidTask?.let { task ->
+        val file = task.installableFile ?: task.originalFile
+        AlertDialog(
+            onDismissRequest = { tvosNoIdroidTask = null },
+            title = { Text(stringResource(R.string.downloads_tvos_no_idroid_title)) },
+            text = { Text(stringResource(R.string.downloads_tvos_no_idroid_text)) },
+            confirmButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    if (file != null) {
+                        TextButton(onClick = {
+                            tvosNoIdroidTask = null
+                            IDroid.share(context, file)
+                        }) {
+                            Text(stringResource(R.string.downloads_action_share))
+                        }
+                        TextButton(onClick = {
+                            tvosNoIdroidTask = null
+                            pendingSave = file
+                            saver.launch(file.name)
+                        }) {
+                            Text(stringResource(R.string.downloads_action_save), color = MaterialTheme.colorScheme.primary)
+                        }
+                    }
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    tvosNoIdroidTask = null
+                    IDroid.openReleases(context, InstallTarget.IDROID)
+                }) {
+                    Text(stringResource(R.string.downloads_action_get_idroid))
+                }
+            },
+            containerColor = MaterialTheme.colorScheme.surfaceContainer,
         )
     }
     if (missingInstallTarget) {
@@ -433,6 +476,7 @@ private fun TaskCard(
         task.decryptState == DecryptState.Failed
     val canDecrypt = task.status == TaskStatus.Completed && task.encrypted != false && !missingSinf &&
         task.decryptState in setOf(DecryptState.NoAuthorization, DecryptState.Failed, DecryptState.Disabled, DecryptState.Pending)
+    val contentIndent = appIconWidth(52.dp, task.isAppleTv) + 12.dp
     Surface(
         modifier = Modifier
             .fillMaxWidth()
@@ -453,10 +497,22 @@ private fun TaskCard(
                     } else {
                         Modifier
                     },
+                    isAppleTv = task.isAppleTv,
                 )
                 Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f)) {
-                    Text(task.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            task.name,
+                            style = MaterialTheme.typography.titleMedium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false),
+                        )
+                        if (task.isAppleTv) {
+                            StatusPill(stringResource(R.string.badge_tvos), MaterialTheme.colorScheme.primary)
+                        }
+                    }
                     Text(
                         task.bundleId,
                         style = MaterialTheme.typography.bodySmall,
@@ -534,7 +590,7 @@ private fun TaskCard(
             }
 
             Row(
-                Modifier.padding(start = 64.dp, top = 8.dp, end = 10.dp),
+                Modifier.padding(start = contentIndent, top = 8.dp, end = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Box(
@@ -581,7 +637,7 @@ private fun TaskCard(
             if (task.active || task.decryptState == DecryptState.Running) {
                 val progress = task.progress
                 val barModifier = Modifier
-                    .padding(start = 64.dp, top = 8.dp, end = 10.dp)
+                    .padding(start = contentIndent, top = 8.dp, end = 10.dp)
                     .fillMaxWidth()
                     .height(6.dp)
                     .clip(CircleShape)
@@ -605,7 +661,7 @@ private fun TaskCard(
                     color = StatusColors.danger.copy(alpha = 0.08f),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(start = 64.dp, top = 6.dp, end = 10.dp),
+                        .padding(start = contentIndent, top = 6.dp, end = 10.dp),
                 ) {
                     Column(Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) {
                         Text(
@@ -641,7 +697,7 @@ private fun TaskCard(
                     color = MaterialTheme.colorScheme.outline,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(start = 64.dp, top = 4.dp, end = 10.dp),
+                    modifier = Modifier.padding(start = contentIndent, top = 4.dp, end = 10.dp),
                 )
             }
         }

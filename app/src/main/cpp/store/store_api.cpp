@@ -115,8 +115,17 @@ App AppIdentity::resolve(const Account& account) const {
     validate();
     op::stage(op::Stage::Metadata);
     if (bundle_identifier && !bundle_identifier->empty()) {
-        return lookup_for_account(CatalogClient(), std::nullopt, *bundle_identifier,
-                                  storefront_country(account.store_front), platform);
+        try {
+            return lookup_for_account(CatalogClient(), std::nullopt, *bundle_identifier,
+                                      storefront_country(account.store_front), platform);
+        } catch (const Error& error) {
+            if (error.is(ErrorKind::AppNotFound) && app_id && *app_id > 0) {
+                App app;
+                app.id = *app_id;
+                return app;
+            }
+            throw;
+        }
     }
     if (!app_id) bail("app ID is required");
     App app;
@@ -126,11 +135,15 @@ App AppIdentity::resolve(const Account& account) const {
 
 namespace {
 
-AppIdentity identity(int64_t app_id, const std::string& bundle_id) {
+Platform normalize_store_platform(Platform platform) {
+    return platform == Platform::Unknown ? Platform::Iphone : platform;
+}
+
+AppIdentity identity(int64_t app_id, const std::string& bundle_id, Platform platform = Platform::Iphone) {
     AppIdentity out;
     if (app_id > 0) out.app_id = app_id;
     if (!bundle_id.empty()) out.bundle_identifier = bundle_id;
-    out.platform = Platform::Iphone;
+    out.platform = normalize_store_platform(platform);
     return out;
 }
 
@@ -171,9 +184,9 @@ void logout() {
     }
 }
 
-bool purchase(int64_t app_id, const std::string& bundle_id) {
+bool purchase(int64_t app_id, const std::string& bundle_id, Platform platform) {
     ApplicationContext context = application_context();
-    AppIdentity app_identity = identity(app_id, bundle_id);
+    AppIdentity app_identity = identity(app_id, bundle_id, platform);
     app_identity.validate();
     return with_account<NativePurchaseBackend, bool>(
         context, [&] { return NativePurchaseBackend::open_in(context.state_directory); },
@@ -190,7 +203,7 @@ bool purchase(int64_t app_id, const std::string& bundle_id) {
         });
 }
 
-Json purchases(size_t page, size_t limit) {
+Json purchases(size_t page, size_t limit, std::optional<Platform> platform) {
     ApplicationContext context = application_context();
     if (page == 0 || limit == 0 || limit > kOwnedMaxLimit) {
         bail(ipa::fmt("page must be positive and max results must be between 1 and {}", kOwnedMaxLimit));
@@ -199,16 +212,16 @@ Json purchases(size_t page, size_t limit) {
     OwnedAppsOutput output = with_account<NativeOwnedBackend, OwnedAppsOutput>(
         context, [&] { return NativeOwnedBackend::open_in(context.state_directory); },
         [&](const NativeOwnedBackend& backend, const Account& account) {
-            return owned_apps(backend, account, page, limit, Platform::Iphone);
+            return owned_apps(backend, account, page, limit, platform);
         });
     Json out = owned_apps_json(output);
     out.sort_all_objects();
     return out;
 }
 
-Json versions(int64_t app_id, const std::string& bundle_id) {
+Json versions(int64_t app_id, const std::string& bundle_id, Platform platform) {
     ApplicationContext context = application_context();
-    AppIdentity app_identity = identity(app_id, bundle_id);
+    AppIdentity app_identity = identity(app_id, bundle_id, platform);
     app_identity.validate();
     struct Backends {
         DownloadProductClient client;
@@ -226,9 +239,9 @@ Json versions(int64_t app_id, const std::string& bundle_id) {
     return out;
 }
 
-Json version_metadata(int64_t app_id, const std::string& bundle_id, const std::string& version_id) {
+Json version_metadata(int64_t app_id, const std::string& bundle_id, const std::string& version_id, Platform platform) {
     ApplicationContext context = application_context();
-    AppIdentity app_identity = identity(app_id, bundle_id);
+    AppIdentity app_identity = identity(app_id, bundle_id, platform);
     app_identity.validate();
     if (version_id.empty()) bail("an external version ID is required");
     VersionMetadata metadata = with_account<DownloadProductClient, VersionMetadata>(
@@ -245,13 +258,14 @@ Json version_metadata(int64_t app_id, const std::string& bundle_id, const std::s
 namespace {
 
 std::string transfer_identity_for(const Account& account, const DownloadRequest& request) {
+    Platform platform = normalize_store_platform(request.platform);
     Json tuple = Json::array({
         Json(account.directory_services_id),
         Json(ascii_lower(account.email)),
         Json(account.store_front),
         request.app_id > 0 ? Json(request.app_id) : Json(),
         !request.bundle_id.empty() ? Json(request.bundle_id) : Json(),
-        Json(platform_name(Platform::Iphone)),
+        Json(platform_name(platform)),
         Json(request.external_version_id),
     });
     std::string encoded = tuple.dump();
@@ -267,8 +281,8 @@ DownloadResult download_inner(const ApplicationContext& context, const DownloadR
     std::optional<std::string> bundle_identifier;
     if (!request.bundle_id.empty()) bundle_identifier = request.bundle_id;
     if (!app_id && !bundle_identifier) bail("either the app ID or the bundle identifier must be specified");
-    std::optional<Platform> requested_platform = Platform::Iphone;
-    Platform platform = Platform::Iphone;
+    Platform platform = normalize_store_platform(request.platform);
+    std::optional<Platform> requested_platform = platform;
     AccountStore account_store = context.accounts();
     Account account = account_store.load();
     op::stage(op::Stage::Metadata);
@@ -289,7 +303,12 @@ DownloadResult download_inner(const ApplicationContext& context, const DownloadR
                 bool missing_in_account_region = false;
                 try {
                     if (bundle_identifier) {
-                        app = catalog.lookup(std::nullopt, *bundle_identifier, country, requested_platform);
+                        try {
+                            app = catalog.lookup(std::nullopt, *bundle_identifier, country, requested_platform);
+                        } catch (const Error& error) {
+                            if (!(app.id > 0 && error.is(ErrorKind::AppNotFound))) throw;
+                            app = catalog.lookup(app.id, std::nullopt, country, requested_platform);
+                        }
                     } else if (app.id > 0) {
                         app = catalog.lookup(app.id, std::nullopt, country, requested_platform);
                     }
@@ -345,7 +364,7 @@ DownloadResult download(const DownloadRequest& request) {
     AppIdentity app_identity;
     if (request.app_id > 0) app_identity.app_id = request.app_id;
     if (!request.bundle_id.empty()) app_identity.bundle_identifier = request.bundle_id;
-    app_identity.platform = Platform::Iphone;
+    app_identity.platform = normalize_store_platform(request.platform);
     app_identity.validate();
     if (std::shared_ptr<const op::Operation> active = op::current()) {
         Account account = context.accounts().load();

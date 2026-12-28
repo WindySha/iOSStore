@@ -36,6 +36,7 @@ import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.ipadownload.IpaApp
 import com.ipadownload.data.Countries
+import com.ipadownload.data.Device
 import com.ipadownload.data.Review
 import com.ipadownload.data.ReviewSort
 import com.ipadownload.data.StoreApp
@@ -189,15 +190,17 @@ class DeveloperViewModel(application: Application) : AndroidViewModel(applicatio
     var loading by mutableStateOf(false); private set
     var error by mutableStateOf<String?>(null); private set
     private var loaded = 0L
+    private var loadedPlatform = ""
 
-    fun load(artistId: Long, force: Boolean = false) {
-        if (!force && loaded == artistId) return
+    fun load(artistId: Long, platform: String = "iphone", force: Boolean = false) {
+        if (!force && loaded == artistId && loadedPlatform == platform) return
         loaded = artistId
+        loadedPlatform = platform
         loading = true
         error = null
         viewModelScope.launch {
             try {
-                apps = graph.api.developerApps(artistId, graph.settings.country.value)
+                apps = graph.api.developerApps(artistId, graph.settings.country.value, Device.fromPlatform(platform))
             } catch (e: Exception) {
                 error = e.message ?: e.toString()
             } finally {
@@ -208,20 +211,28 @@ class DeveloperViewModel(application: Application) : AndroidViewModel(applicatio
 }
 
 @Composable
-fun DeveloperScreen(actions: Actions, artistId: Long, name: String) {
-    val vm: DeveloperViewModel = viewModel(key = "developer-$artistId")
+fun DeveloperScreen(actions: Actions, artistId: Long, name: String, platform: String = "iphone") {
+    val vm: DeveloperViewModel = viewModel(key = "developer-$artistId-$platform")
     val country by actions.graph.settings.country.collectAsState()
-    LaunchedEffect(artistId, country) { vm.load(artistId, force = true) }
+    val isTv = platform.equals("appletv", ignoreCase = true)
+    LaunchedEffect(artistId, country, platform) { vm.load(artistId, platform, force = true) }
     Column(Modifier.fillMaxSize()) {
         TopBar(
             title = name.ifBlank { stringResource(R.string.developer_title) },
-            subtitle = stringResource(R.string.developer_subtitle, Countries.name(country)),
+            subtitle = if (isTv) {
+                "${stringResource(R.string.developer_subtitle, Countries.name(country))} · ${stringResource(R.string.platform_apple_tv)}"
+            } else {
+                stringResource(R.string.developer_subtitle, Countries.name(country))
+            },
             onBack = { actions.nav.popBackStack() },
         )
         when {
             vm.loading -> CenteredLoading()
-            vm.error != null -> ErrorState(vm.error!!) { vm.load(artistId, force = true) }
-            vm.apps.isEmpty() -> EmptyState(stringResource(R.string.developer_empty), Icons.Rounded.Apps)
+            vm.error != null -> ErrorState(vm.error!!) { vm.load(artistId, platform, force = true) }
+            vm.apps.isEmpty() -> EmptyState(
+                stringResource(if (isTv) R.string.developer_empty_tvos else R.string.developer_empty),
+                Icons.Rounded.Apps,
+            )
             else -> LazyColumn {
                 item {
                     Text(
@@ -231,7 +242,7 @@ fun DeveloperScreen(actions: Actions, artistId: Long, name: String) {
                         modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
                     )
                 }
-                items(vm.apps, key = { it.trackId }) { StoreAppRow(it, actions, appRegion = country) }
+                items(vm.apps, key = { it.trackId }) { StoreAppRow(it, actions, appRegion = country, platform = platform) }
                 item { Spacer(Modifier.height(24.dp)) }
             }
         }

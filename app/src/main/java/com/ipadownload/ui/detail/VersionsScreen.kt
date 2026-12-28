@@ -73,12 +73,14 @@ class VersionsViewModel(application: Application) : AndroidViewModel(application
     val metadata = mutableStateMapOf<String, MetaState>()
     private var appId = 0L
     private var bundleId = ""
+    private var platform = "iphone"
     private var prefetch: Job? = null
 
-    fun load(appId: Long, bundleId: String, force: Boolean = false) {
-        if (!force && this.appId == appId && ids.isNotEmpty()) return
+    fun load(appId: Long, bundleId: String, platform: String = "iphone", force: Boolean = false) {
+        if (!force && this.appId == appId && this.platform == platform && ids.isNotEmpty()) return
         this.appId = appId
         this.bundleId = bundleId
+        this.platform = platform
         if (graph.session.account.value == null) {
             otherError = getApplication<android.app.Application>().getString(R.string.versions_need_login)
             return
@@ -88,7 +90,7 @@ class VersionsViewModel(application: Application) : AndroidViewModel(application
         otherError = null
         viewModelScope.launch {
             try {
-                val list = graph.engine.versions(appId, bundleId)
+                val list = graph.engine.versions(appId, bundleId, platform)
                 ids = list.ids.reversed()
                 latest = list.latest
                 prefetch?.cancel()
@@ -115,7 +117,7 @@ class VersionsViewModel(application: Application) : AndroidViewModel(application
         if (metadata[id] is MetaState.Loaded) return
         metadata[id] = MetaState.Loading
         metadata[id] = try {
-            MetaState.Loaded(graph.engine.versionMetadata(appId, bundleId, id))
+            MetaState.Loaded(graph.engine.versionMetadata(appId, bundleId, id, platform))
         } catch (e: EngineException) {
             MetaState.Failed(e.title.ifBlank { e.message })
         }
@@ -125,8 +127,8 @@ class VersionsViewModel(application: Application) : AndroidViewModel(application
         licensing = true
         viewModelScope.launch {
             try {
-                graph.engine.purchase(appId, bundleId)
-                load(appId, bundleId, force = true)
+                graph.engine.purchase(appId, bundleId, platform)
+                load(appId, bundleId, platform, force = true)
             } catch (e: EngineException) {
                 error = e
             } finally {
@@ -137,16 +139,24 @@ class VersionsViewModel(application: Application) : AndroidViewModel(application
 }
 
 @Composable
-fun VersionsScreen(actions: Actions, appId: Long, bundleId: String, name: String, icon: String?) {
-    val vm: VersionsViewModel = viewModel(key = "versions-$appId")
+fun VersionsScreen(
+    actions: Actions,
+    appId: Long,
+    bundleId: String,
+    name: String,
+    icon: String?,
+    platform: String = "iphone",
+) {
+    val vm: VersionsViewModel = viewModel(key = "versions-$appId-$platform")
     val tasks by actions.graph.downloads.tasks.collectAsState()
-    LaunchedEffect(appId) { vm.load(appId, bundleId) }
+    val isTv = platform.equals("appletv", ignoreCase = true)
+    LaunchedEffect(appId, platform) { vm.load(appId, bundleId, platform) }
     Column(Modifier.fillMaxSize()) {
         TopBar(
             title = stringResource(R.string.versions_title),
-            subtitle = name,
+            subtitle = if (isTv) "$name · ${stringResource(R.string.platform_apple_tv)}" else name,
             onBack = { actions.nav.popBackStack() },
-            leading = { AppIcon(icon, 34.dp) },
+            leading = { AppIcon(icon, 34.dp, isAppleTv = isTv) },
         )
         when {
             vm.loading -> CenteredLoading(stringResource(R.string.versions_loading))
@@ -154,7 +164,7 @@ fun VersionsScreen(actions: Actions, appId: Long, bundleId: String, name: String
                 if (actions.graph.session.account.value == null) {
                     PrimaryButton(stringResource(R.string.library_login_button), onClick = actions.requestLogin, modifier = Modifier.width(220.dp))
                 } else {
-                    SoftButton(stringResource(R.string.action_retry), onClick = { vm.load(appId, bundleId, force = true) }, modifier = Modifier.width(140.dp))
+                    SoftButton(stringResource(R.string.action_retry), onClick = { vm.load(appId, bundleId, platform, force = true) }, modifier = Modifier.width(140.dp))
                 }
             }
             vm.error != null -> {
@@ -175,7 +185,7 @@ fun VersionsScreen(actions: Actions, appId: Long, bundleId: String, name: String
                     } else if (error.needsSignIn || formatted.needsSignIn) {
                         PrimaryButton(stringResource(R.string.relogin), onClick = actions.requestLogin, modifier = Modifier.width(200.dp))
                     } else {
-                        SoftButton(stringResource(R.string.action_retry), onClick = { vm.load(appId, bundleId, force = true) }, modifier = Modifier.width(140.dp))
+                        SoftButton(stringResource(R.string.action_retry), onClick = { vm.load(appId, bundleId, platform, force = true) }, modifier = Modifier.width(140.dp))
                     }
                 }
             }
@@ -197,6 +207,7 @@ fun VersionsScreen(actions: Actions, appId: Long, bundleId: String, name: String
                         bundleId = bundleId,
                         version = meta?.displayVersion.orEmpty(),
                         externalVersionId = id,
+                        platform = platform,
                     )
                     VersionRow(
                         id = id,
@@ -205,7 +216,15 @@ fun VersionsScreen(actions: Actions, appId: Long, bundleId: String, name: String
                         downloadState = downloadState,
                         onClick = { vm.request(id) },
                         onDownload = {
-                            actions.download(appId, bundleId, name, icon, meta?.displayVersion.orEmpty(), externalVersionId = id)
+                            actions.download(
+                                appId,
+                                bundleId,
+                                name,
+                                icon,
+                                meta?.displayVersion.orEmpty(),
+                                externalVersionId = id,
+                                platform = platform,
+                            )
                         },
                     )
                 }

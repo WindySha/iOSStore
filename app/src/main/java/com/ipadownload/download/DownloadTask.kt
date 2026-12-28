@@ -32,6 +32,8 @@ data class DownloadTask(
     val version: String = "",
     /** Apple external version ID; empty means the latest version. */
     val externalVersionId: String = "",
+    /** Engine platform identifier: "iphone" (default/iOS universal) or "appletv". */
+    val platform: String = "iphone",
     val createdAt: Long = System.currentTimeMillis(),
     val status: TaskStatus = TaskStatus.Queued,
     val stage: String = "",
@@ -58,6 +60,7 @@ data class DownloadTask(
             ?: ipaPath?.let(::File)?.takeIf { it.isFile && encrypted == false }
 
     val originalFile: File? get() = ipaPath?.let(::File)?.takeIf { it.isFile }
+    val isAppleTv: Boolean get() = platform.equals("appletv", ignoreCase = true)
 }
 
 /** String-resource id for a native engine operation stage, or 0 for an unknown stage. */
