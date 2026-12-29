@@ -16,6 +16,8 @@ public:
     virtual ~PurchaseBackend() = default;
     virtual HardwareId hardware_id() const = 0;
     virtual Response send_purchase(const BackendRequest& request) const = 0;
+    // Sends App Store terms and URL-bag requests for the same account session.
+    virtual Response send_terms(const BackendRequest& request) const { return send_purchase(request); }
 };
 
 class NativePurchaseBackend final : public PurchaseBackend {
@@ -25,6 +27,7 @@ public:
 
     HardwareId hardware_id() const override { return hardware_id_; }
     Response send_purchase(const BackendRequest& request) const override;
+    Response send_terms(const BackendRequest& request) const override;
 
 private:
     HardwareId hardware_id_{};
